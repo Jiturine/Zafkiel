@@ -22,7 +22,16 @@ class VulkanQueue
 
     void EnqueuePayload(Scope<VulkanPayload> payload);
 
-    void SubmitPayloads();
+    RHISubmitResult SubmitPayloads();
+
+    [[nodiscard]] RHISubmissionId GetLastSubmittedSubmission() const
+    {
+        return nextSubmission - 1;
+    }
+
+    [[nodiscard]] RHISubmissionId GetCompletedSubmission() const;
+
+    void WaitForSubmission(RHISubmissionId submission) const;
 
   private:
     VulkanDevice &device;
@@ -34,6 +43,9 @@ class VulkanQueue
     uint32 queueFamilyIndex;
 
     vk::raii::Queue handle;
+
+    vk::raii::Semaphore timelineSemaphore;
+    RHISubmissionId nextSubmission = 1;
 };
 
 }

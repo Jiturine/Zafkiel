@@ -6,6 +6,18 @@ namespace Zafkiel
     internal static class InternalCalls
     {
         [MethodImpl(MethodImplOptions.InternalCall)]
+        internal extern static bool Input_IsKeyDown(uint key);
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal extern static bool Input_IsKeyPressed(uint key);
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal extern static bool Input_IsKeyReleased(uint key);
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal extern static bool Input_IsMouseButtonDown(uint button);
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal extern static bool Input_IsMouseButtonPressed(uint button);
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal extern static bool Input_IsMouseButtonReleased(uint button);
+        [MethodImpl(MethodImplOptions.InternalCall)]
         internal extern static void Log_CoreTrace(string message);
 
         [MethodImpl(MethodImplOptions.InternalCall)]

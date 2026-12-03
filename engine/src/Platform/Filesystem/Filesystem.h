@@ -38,6 +38,10 @@ class FileSystem
     static ScopedBuffer ReadBytes(const Path &filePath);
     static std::vector<Path> GetFiles(const Path &directory, const Path &extension);
     static void SaveText(const Path &filePath, const std::string &text);
+    // 在同一目录写入临时文件后替换，写入失败时保留原文件。
+    static bool SaveTextAtomic(const Path &filePath, const std::string &text);
+    static void SetEngineAssetDirectory(const Path &directory);
+    static Path ResolveEngineAssetPath(const Path &path);
     static void SaveBytes(const Path &filePath, const std::vector<uint8> &data);
 };
 }

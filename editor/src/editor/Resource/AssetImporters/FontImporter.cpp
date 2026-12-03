@@ -1,5 +1,6 @@
 #include "editor/Resource/AssetImporters/FontImporter.h"
 #include "editor/Resource/EditorAssetManager.h"
+#include "Core/Meta/Serializer/YamlSerializer.h"
 
 #include <msdf-atlas-gen/msdf-atlas-gen.h>
 #include <msdfgen.h>
@@ -8,7 +9,7 @@
 namespace Zafkiel 
 {
 
-Ref<EditorAssetMetadata> FontImporter::Import(const Path &assetPath)
+Ref<FileAssetMetadata> FontImporter::Import(const Path &assetPath)
 {
     AssetHandle fontHandle;
 
@@ -80,7 +81,7 @@ Ref<EditorAssetMetadata> FontImporter::Import(const Path &assetPath)
     serializer.EndMap();
     FileSystem::SaveText(EditorAssetManager::Instance().GetAssetDirectory() / generatedAssetPath, serializer.c_str());
 
-    auto fontMetadata = CreateRef<EditorAssetMetadata>(fontHandle, AssetType::Font, assetPath);
+    auto fontMetadata = CreateRef<FileAssetMetadata>(fontHandle, AssetType::Font, assetPath);
     return fontMetadata;
 }
 

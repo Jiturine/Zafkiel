@@ -8,13 +8,15 @@ namespace LayoutUtils
 
 ArrangedWidget ArrangeSingleChild(SingleWidgetSlot child, WidgetGeometry allocatedGeometry)
 {
+    if (!child.IsValid())
+        return {};
+
     WidgetGeometry actualGeometry = WidgetGeometry {
-        .size = allocatedGeometry.size - vec2(child.padding.left + child.padding.right, child.padding.top + child.padding.bottom),
+        .size = vec2(
+            std::max(0.0f, allocatedGeometry.size.x - child.padding.left - child.padding.right),
+            std::max(0.0f, allocatedGeometry.size.y - child.padding.top - child.padding.bottom)),
         .position = allocatedGeometry.position + vec2(child.padding.left, child.padding.top),
     };
-
-    float fixedSize = 0;
-    float totalGrowFactor = 0;
 
     vec2 childDesiredSize = child.widget->GetDesiredSize();
 

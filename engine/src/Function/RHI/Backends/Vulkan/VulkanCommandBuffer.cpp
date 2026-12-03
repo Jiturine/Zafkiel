@@ -81,9 +81,21 @@ void VulkanCommandBuffer::EndRenderPass()
     state = VulkanCommandBufferState::IsInsideBegin;
 }
 
-void VulkanCommandBuffer::SetSubmitted()
+void VulkanCommandBuffer::SetSubmitted(RHISubmissionId inSubmission)
 {
+    submission = inSubmission;
     state = VulkanCommandBufferState::Submitted;
+}
+
+bool VulkanCommandBuffer::TryRecycle(RHISubmissionId completedSubmission)
+{
+    if (state != VulkanCommandBufferState::Submitted || submission > completedSubmission)
+        return IsAvailable();
+
+    handle.reset();
+    submission = 0;
+    state = VulkanCommandBufferState::ReadyForBegin;
+    return true;
 }
 
 }

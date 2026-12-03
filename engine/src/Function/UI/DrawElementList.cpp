@@ -1,76 +1,35 @@
 #include "Function/UI/DrawElementList.h"
 
-namespace Zafkiel 
+namespace Zafkiel
 {
 
 void DrawElementList::GenerateBatches()
 {
-    std::stable_sort(elements.begin(), elements.end(), [](auto &a, auto &b) {
+    batches.clear();
+
+    std::stable_sort(elements.begin(), elements.end(), [](const auto &a, const auto &b) {
         return a->layerId < b->layerId;
     });
 
-    ElementBatch currentQuadBatch; currentQuadBatch.type = DrawElementType::Quad;
-    ElementBatch currentTextBatch; currentTextBatch.type = DrawElementType::Text;
-
+    // Preserve painter order. Only adjacent elements with identical render state may be batched.
     for (auto &element : elements)
     {
-        switch (element->type)
-        {
-            using enum DrawElementType;
-        case Quad:
-        {
-            auto &quadElement = element.As<QuadElement>();
-            if (quadElement.layerId == currentQuadBatch.layerId)
-            {
-                currentQuadBatch.elements.push_back(MoveTemp(element));
-            }
-            else
-            {
-                if (!currentQuadBatch.elements.empty())
-                {
-                    batches.push_back(MoveTemp(currentQuadBatch));
-                    currentQuadBatch.elements.clear();
-                }
+        const bool canAppend = !batches.empty() &&
+                               batches.back().layerId == element->layerId &&
+                               batches.back().type == element->type &&
+                               batches.back().clipStateId == element->clipStateId;
 
-                currentQuadBatch.layerId = element->layerId;
-                currentQuadBatch.type = DrawElementType::Quad;
-                currentQuadBatch.elements.push_back(MoveTemp(element));
-            }
-            break;
-        }
-        case Text:
+        if (!canAppend)
         {
-            auto &textElement = element.As<TextElement>();
-            if (textElement.layerId == currentTextBatch.layerId)
-            {
-                currentTextBatch.elements.push_back(MoveTemp(element));
-            }
-            else
-            {
-                if (!currentTextBatch.elements.empty())
-                {
-                    batches.push_back(MoveTemp(currentTextBatch));
-                    currentTextBatch.elements.clear();
-                }
+            batches.push_back({
+                .layerId = element->layerId,
+                .type = element->type,
+                .clipStateId = element->clipStateId,
+            });
+        }
 
-                currentTextBatch.layerId = element->layerId;
-                currentTextBatch.type = DrawElementType::Text;
-                currentTextBatch.elements.push_back(MoveTemp(element));
-            }
-            break;
-        }
-        }
+        batches.back().elements.push_back(MoveTemp(element));
     }
-
-    if (!currentQuadBatch.elements.empty())
-        batches.push_back(MoveTemp(currentQuadBatch));
-    if (!currentTextBatch.elements.empty())
-        batches.push_back(MoveTemp(currentTextBatch));
-
-    // 对 batch再次排序，将同layer的相同类型的batch放在一起，减少pipeline切换
-    std::stable_sort(batches.begin(), batches.end(), [](auto &a, auto &b) {
-        return a.layerId < b.layerId || (a.layerId == b.layerId && (int)a.type < (int)b.type);
-    });
 }
 
-}
+} // namespace Zafkiel

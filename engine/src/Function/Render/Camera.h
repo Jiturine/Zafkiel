@@ -1,26 +1,47 @@
 #pragma once
+#include "Core/Maths/Maths.h"
 
 namespace Zafkiel
 {
+using CameraID = uint64;
+
+enum class [[refl]] CameraProjectionType
+{
+    Orthographic,
+    Perspective
+};
+
 class Camera
 {
   public:
-    enum class ProjectionType
-    {
-        Perspective = 0,
-        Orthographic = 1
-    };
-
-  public:
-    Camera() = default;
+    Camera();
     virtual ~Camera() = default;
+
+    // 复制保留身份和当前状态，用于跨线程快照；独立视图应构造独立 Camera。
+    Camera(const Camera &) = default;
+    Camera &operator=(const Camera &) = default;
+    CameraID GetID() const { return id; }
+
+    void SetPosition(const vec3 &position);
+    void SetLookAtDir(const vec3 &direction, const vec3 &up = vec3(0, 1, 0));
+    const vec3 &GetPosition() const { return position; }
+    const vec3 &GetLookAtDir() const { return lookAt; }
+    const vec3 &GetUpDirection() const { return up; }
+    const mat4 &GetViewMatrix() const { return viewMatrix; }
+
+    // 明确发生跳切时递增；普通移动不改变它，也不在 Camera 中保存任何算法历史。
+    void MarkCut() { ++cutRevision; }
+    uint64 GetCutRevision() const { return cutRevision; }
 
     void SetOrthographic(float size, float nearClip, float farClip);
     void SetPerspective(float verticalFOV, float nearClip, float farClip);
-    void SetViewportSize(unsigned int width, unsigned int height);
+    // 零尺寸表示暂停输出，仍保留最后一个有效的宽高比和投影矩阵。
+    void SetViewportSize(uint32 width, uint32 height);
+    uint32 GetViewportWidth() const { return viewportWidth; }
+    uint32 GetViewportHeight() const { return viewportHeight; }
 
-    ProjectionType GetProjectionType() const { return projectionType; }
-    void SetProjectionType(ProjectionType type)
+    CameraProjectionType GetProjectionType() const { return projectionType; }
+    void SetProjectionType(CameraProjectionType type)
     {
         projectionType = type;
         RecalculateProjection();
@@ -69,8 +90,16 @@ class Camera
     const mat4 &GetProjectionMatrix() const { return projectionMatrix; }
 
   private:
+    void RecalculateView();
     void RecalculateProjection();
-    mat4 projectionMatrix;
+    CameraID id = 0;
+    uint64 cutRevision = 0;
+    vec3 position = vec3(0);
+    vec3 lookAt = vec3(0, 0, 1);
+    vec3 up = vec3(0, 1, 0);
+    mat4 viewMatrix = mat4(1);
+    mat4 projectionMatrix = mat4(1);
+    uint32 viewportWidth = 1, viewportHeight = 1;
 
     float orthographicSize = 10.0f;
     float orthographicNear = -1.0f, orthographicFar = 1.0f;
@@ -79,6 +108,6 @@ class Camera
     float perspectiveFOV = 45.0f;
     float perspectiveNear = 0.3f, perspectiveFar = 1000.0f;
 
-    ProjectionType projectionType = ProjectionType::Orthographic;
+    CameraProjectionType projectionType = CameraProjectionType::Orthographic;
 };
 }

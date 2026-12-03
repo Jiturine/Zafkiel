@@ -32,4 +32,12 @@ class OpenGLFragmentShader : public RHIFragmentShader, public OpenGLShader
           OpenGLShader(code, ShaderType::Fragment, *shaderResourceTable.get()) {}
 };
 
+class OpenGLComputeShader : public RHIComputeShader, public OpenGLShader
+{
+  public:
+    OpenGLComputeShader(Buffer code, Scope<ShaderResourceTable> SRT)
+        : RHIComputeShader(MoveTemp(SRT)),
+          OpenGLShader(code, ShaderType::Compute, *shaderResourceTable.get()) {}
+};
+
 }

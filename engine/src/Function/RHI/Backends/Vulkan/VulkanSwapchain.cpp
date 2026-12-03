@@ -13,7 +13,10 @@ VulkanSwapchainTexture::VulkanSwapchainTexture(uint32 width, uint32 height, vk::
         .width = width,
         .height = height,
         .format = VulkanFormatToImageFormat(surfaceFormat.format),
-        .initialLayout = ImageLayout::PresentSrc,
+        .usages = ImageUsageFlags::ColorAttachment,
+        // 交换链图像初始处于未定义布局，只有 vkAcquireNextImageKHR 返回该图像后，
+        // 才允许对它进行布局转换。
+        .initialState = RHITextureState::Undefined(),
         .sampleCount = 1,
     }), imageView(nullptr), image(image)
 {
@@ -34,10 +37,6 @@ VulkanSwapchainTexture::VulkanSwapchainTexture(uint32 width, uint32 height, vk::
     
     imageView = device.GetHandle().createImageView(createInfo);
 
-    device.GetGraphicsContext()->ImageMemoryBarrier(this, 
-        vk::AccessFlagBits::eNone, vk::AccessFlagBits::eMemoryRead,
-        vk::ImageLayout::eUndefined, vk::ImageLayout::ePresentSrcKHR,
-        vk::PipelineStageFlagBits::eBottomOfPipe, vk::PipelineStageFlagBits::eBottomOfPipe);
 }
 
 VulkanSwapchain::VulkanSwapchain(PlatformWindow *window, vk::raii::Instance &instance, VulkanDevice &device, uint32 width, uint32 height)
@@ -47,11 +46,16 @@ VulkanSwapchain::VulkanSwapchain(PlatformWindow *window, vk::raii::Instance &ins
     bool success = SDL_Vulkan_CreateSurface(window->GetHandle(), *instance, nullptr, &cStyleSurface);
     if (!success)
     {
-        Log::Error("Error when Create Surface: {}", SDL_GetError());
+        Log::Fatal("{}", std::format("Error when creating Vulkan surface: {}", SDL_GetError()));
     }
     surface = vk::raii::SurfaceKHR(instance, cStyleSurface);
+
+    if (!device.GetPhysicalHandle().getSurfaceSupportKHR(
+            device.GetGraphicsQueue().GetQueueFamilyIndex(), surface))
+        Log::Fatal("The selected Vulkan graphics queue cannot present to this window surface");
     
     auto formats = device.GetPhysicalHandle().getSurfaceFormatsKHR(surface);
+    if (formats.empty()) Log::Fatal("Vulkan surface exposes no usable formats");
     surfaceFormat = formats[0];
     for (const auto &format : formats)
     {
@@ -61,17 +65,8 @@ VulkanSwapchain::VulkanSwapchain(PlatformWindow *window, vk::raii::Instance &ins
             break;
         }
     }
-    auto capabilities = device.GetPhysicalHandle().getSurfaceCapabilitiesKHR(surface);
-    
-    if (capabilities.minImageExtent == capabilities.maxImageExtent)
-    {
-        width = capabilities.currentExtent.width;
-        height = capabilities.currentExtent.height;
-    }
-
-    frameCount = std::clamp(3u, capabilities.minImageCount, capabilities.maxImageCount);
-
     auto presentModes = device.GetPhysicalHandle().getSurfacePresentModesKHR(surface);
+    if (presentModes.empty()) Log::Fatal("Vulkan surface exposes no present modes");
     presentMode = vk::PresentModeKHR::eFifo;
     for (const auto &present : presentModes)
     {
@@ -88,32 +83,79 @@ void VulkanSwapchain::Invalidate()
 {
     device.GetHandle().waitIdle();
 
+    auto capabilities = device.GetPhysicalHandle().getSurfaceCapabilitiesKHR(surface);
+    if (!(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eColorAttachment))
+        Log::Fatal("Vulkan surface does not support color-attachment swapchain images");
+    if (capabilities.currentExtent.width != std::numeric_limits<uint32>::max())
+    {
+        width = capabilities.currentExtent.width;
+        height = capabilities.currentExtent.height;
+    }
+    else
+    {
+        width = std::clamp(width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+        height = std::clamp(height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
+    }
+
+    uint32 requestedImageCount = std::max(3u, capabilities.minImageCount);
+    if (capabilities.maxImageCount != 0)
+        requestedImageCount = std::min(requestedImageCount, capabilities.maxImageCount);
+
+    vk::CompositeAlphaFlagBitsKHR compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque;
+    if (!(capabilities.supportedCompositeAlpha & compositeAlpha))
+    {
+        constexpr vk::CompositeAlphaFlagBitsKHR candidates[] = {
+            vk::CompositeAlphaFlagBitsKHR::ePreMultiplied,
+            vk::CompositeAlphaFlagBitsKHR::ePostMultiplied,
+            vk::CompositeAlphaFlagBitsKHR::eInherit,
+        };
+        for (vk::CompositeAlphaFlagBitsKHR candidate : candidates)
+        {
+            if (capabilities.supportedCompositeAlpha & candidate)
+            {
+                compositeAlpha = candidate;
+                break;
+            }
+        }
+    }
+    if (!(capabilities.supportedCompositeAlpha & compositeAlpha))
+        Log::Fatal("Vulkan surface exposes no supported composite alpha mode");
+
+    // 先销毁引用交换链图像视图的帧缓冲，再销毁图像视图，最后销毁旧交换链图像。
+    device.GetRenderPassManager().ClearFrameBuffers();
+    swapchainTextures.clear();
+    imageAvailableSemaphores.clear();
+    renderFinishedSemaphores.clear();
+    fences.clear();
+
+    vk::raii::SwapchainKHR oldSwapchain = MoveTemp(handle);
+
     vk::SwapchainCreateInfoKHR createInfo;
     createInfo.setClipped(true)
               .setImageArrayLayers(1)
               .setImageUsage(vk::ImageUsageFlagBits::eColorAttachment)
-              .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque) // 不融混
+              .setCompositeAlpha(compositeAlpha)
               .setSurface(surface)
               .setImageColorSpace(surfaceFormat.colorSpace)
               .setImageFormat(surfaceFormat.format)
               .setImageExtent({width, height})
-              .setMinImageCount(frameCount)
-              .setPresentMode(presentMode);
+              .setMinImageCount(requestedImageCount)
+              .setPresentMode(presentMode)
+              .setPreTransform(capabilities.currentTransform);
 
     auto queueFamilyIndex = device.graphicsQueue->GetQueueFamilyIndex();
     createInfo.setQueueFamilyIndices(queueFamilyIndex)
               .setImageSharingMode(vk::SharingMode::eExclusive);
 
-    if (*handle)
+    if (*oldSwapchain)
     {
-        createInfo.setOldSwapchain(*handle);
+        createInfo.setOldSwapchain(*oldSwapchain);
     }
 
     handle = device.GetHandle().createSwapchainKHR(createInfo);
 
     auto images = handle.getImages();
 
-    swapchainTextures.clear();
     for (auto &image : images)
     {
         auto swapchainTexture = CreateRef<VulkanSwapchainTexture>(width, height, image, surfaceFormat, device);
@@ -121,9 +163,9 @@ void VulkanSwapchain::Invalidate()
         swapchainTextures.push_back(swapchainTexture);
     }
 
-    imageAvailableSemaphores.clear();
-    renderFinishedSemaphores.clear();
-    fences.clear();
+    frameCount = static_cast<uint32>(images.size());
+    semaphoreIndex = frameCount - 1;
+    recreateAfterPresent = false;
     for (uint32 i = 0; i < frameCount; i++)
     {
         imageAvailableSemaphores.push_back(device.GetHandle().createSemaphore({}));
@@ -144,32 +186,32 @@ void VulkanSwapchain::Resize(uint32 width, uint32 height)
 
 uint32 VulkanSwapchain::AcquireNextImageIndex()
 {
-    uint32 prevSemaphoreIndex = semaphoreIndex;
-    try
+    for (;;)
     {
-        semaphoreIndex = (semaphoreIndex + 1) % imageAvailableSemaphores.size();
+        const uint32 nextSemaphoreIndex = (semaphoreIndex + 1) % imageAvailableSemaphores.size();
 
-        auto waitResult = device.GetHandle().waitForFences(*fences[semaphoreIndex], true, std::numeric_limits<uint64_t>::max());
+        auto waitResult = device.GetHandle().waitForFences(*fences[nextSemaphoreIndex], true, std::numeric_limits<uint64_t>::max());
         if (waitResult != vk::Result::eSuccess)
+            Log::Fatal("Failed waiting for Vulkan presentation fence");
+
+        device.GetHandle().resetFences(*fences[nextSemaphoreIndex]);
+
+        uint32 imageIndex = 0;
+        const VkResult result = device.GetHandle().getDispatcher()->vkAcquireNextImageKHR(
+            static_cast<VkDevice>(*device.GetHandle()), static_cast<VkSwapchainKHR>(*handle),
+            std::numeric_limits<uint64_t>::max(),
+            static_cast<VkSemaphore>(*imageAvailableSemaphores[nextSemaphoreIndex]), VK_NULL_HANDLE, &imageIndex);
+        if (result == VK_ERROR_OUT_OF_DATE_KHR)
         {
-            Log::Error("Wait fence failed");
-        }
-
-        device.GetHandle().resetFences(*fences[semaphoreIndex]);
-
-        auto resultValue = handle.acquireNextImage(std::numeric_limits<uint64_t>::max(), *imageAvailableSemaphores[semaphoreIndex], nullptr);
-        if (resultValue.result == vk::Result::eSuboptimalKHR)
             Invalidate();
-
-        curImageIndex = resultValue.value;
-
+            continue;
+        }
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+            Log::Fatal("Failed acquiring Vulkan swapchain image: {}", static_cast<int>(result));
+        semaphoreIndex = nextSemaphoreIndex;
+        curImageIndex = imageIndex;
+        recreateAfterPresent = result == VK_SUBOPTIMAL_KHR;
         return curImageIndex;
-    }
-    catch (const vk::OutOfDateKHRError&)
-    {
-        semaphoreIndex = prevSemaphoreIndex;
-        Invalidate();
-        return 0;
     }
 }
 
@@ -182,9 +224,15 @@ VulkanSwapchainTexture *VulkanSwapchain::GetCurrentAvailableTexture()
 void VulkanSwapchain::Present()
 {
     auto payload = device.GetGraphicsContext()->GetPayload(VulkanPayloadPhase::Execute);
-    payload->waitSemaphores.push_back(imageAvailableSemaphores[semaphoreIndex]);
-    payload->waitStages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);
-    payload->signalSemaphores.push_back(renderFinishedSemaphores[semaphoreIndex]);
+    payload->waitSemaphores.push_back({
+        .semaphore = imageAvailableSemaphores[semaphoreIndex],
+        .waitStages = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        .waitValue = 0, // 二值信号量忽略此数值。
+    });
+    payload->signalSemaphores.push_back({
+        .semaphore = renderFinishedSemaphores[semaphoreIndex],
+        .signalValue = 0, // 二值信号量忽略此数值。
+    });
 
     device.GetGraphicsContext()->Submit();
     
@@ -194,16 +242,14 @@ void VulkanSwapchain::Present()
                       .setImageIndices(curImageIndex);
     presentChain.get<vk::SwapchainPresentFenceInfoEXT>().setSwapchainCount(1)
                                                         .setFences(*fences[semaphoreIndex]);
-    try
-    {
-        auto result = device.GetGraphicsQueue().GetHandle().presentKHR(presentChain.get());
-        if (result == vk::Result::eSuboptimalKHR)
-            Invalidate();
-    }
-    catch (vk::OutOfDateKHRError&)
-    {
+    const VkResult result = device.GetHandle().getDispatcher()->vkQueuePresentKHR(
+        static_cast<VkQueue>(*device.GetGraphicsQueue().GetHandle()),
+        reinterpret_cast<const VkPresentInfoKHR *>(&presentChain.get()));
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR && result != VK_ERROR_OUT_OF_DATE_KHR)
+        Log::Fatal("Failed presenting Vulkan swapchain image: {}", static_cast<int>(result));
+    swapchainTextures[curImageIndex]->MarkPresented();
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || recreateAfterPresent)
         Invalidate();
-    }
 }
 
 }

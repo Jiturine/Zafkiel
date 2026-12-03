@@ -14,6 +14,8 @@ namespace Zafkiel
 struct [[refl]] vec2 : public glm::vec2
 {
     using glm::vec2::vec2;
+    using glm::vec2::x;
+    using glm::vec2::y;
     vec2(glm::vec2 raw) : glm::vec2(raw) {}
     static float cross(vec2 param1, vec2 param2)
     {
@@ -41,6 +43,9 @@ struct Serialization<vec2>
 struct [[refl]] vec3 : public glm::vec3
 {
     using glm::vec3::vec3;
+    using glm::vec3::x;
+    using glm::vec3::y;
+    using glm::vec3::z;
     vec3(glm::vec3 raw) : glm::vec3(raw) {}
     static vec3 cross(vec3 param1, vec3 param2)
     {
@@ -73,6 +78,10 @@ struct Serialization<vec3>
 struct [[refl]] vec4 : public glm::vec4
 {
     using glm::vec4::vec4;
+    using glm::vec4::x;
+    using glm::vec4::y;
+    using glm::vec4::z;
+    using glm::vec4::w;
     vec4(glm::vec4 raw) : glm::vec4(raw) {}
 };
 
@@ -98,6 +107,8 @@ struct Serialization<vec4>
 struct [[refl]] uvec2 : public glm::uvec2
 {
     using glm::uvec2::uvec2;
+    using glm::uvec2::x;
+    using glm::uvec2::y;
     uvec2(glm::uvec2 raw) : glm::uvec2(raw) {}
 };
 
@@ -121,6 +132,9 @@ struct Serialization<uvec2>
 struct [[refl]] uvec3 : public glm::uvec3
 {
     using glm::uvec3::uvec3;
+    using glm::uvec3::x;
+    using glm::uvec3::y;
+    using glm::uvec3::z;
     uvec3(glm::uvec3 raw) : glm::uvec3(raw) {}
 };
 
@@ -145,6 +159,10 @@ struct Serialization<uvec3>
 struct [[refl]] uvec4 : public glm::uvec4
 {
     using glm::uvec4::uvec4;
+    using glm::uvec4::x;
+    using glm::uvec4::y;
+    using glm::uvec4::z;
+    using glm::uvec4::w;
     uvec4(glm::uvec4 raw) : glm::uvec4(raw) {}
 };
 
@@ -170,6 +188,8 @@ struct Serialization<uvec4>
 struct [[refl]] ivec2 : public glm::ivec2
 {
     using glm::ivec2::ivec2;
+    using glm::ivec2::x;
+    using glm::ivec2::y;
     ivec2(glm::ivec2 raw) : glm::ivec2(raw) {}
 };
 
@@ -193,6 +213,9 @@ struct Serialization<ivec2>
 struct [[refl]] ivec3 : public glm::ivec3
 {
     using glm::ivec3::ivec3;
+    using glm::ivec3::x;
+    using glm::ivec3::y;
+    using glm::ivec3::z;
     ivec3(glm::ivec3 raw) : glm::ivec3(raw) {}
 };
 
@@ -217,6 +240,10 @@ struct Serialization<ivec3>
 struct [[refl]] ivec4 : public glm::ivec4
 {
     using glm::ivec4::ivec4;
+    using glm::ivec4::x;
+    using glm::ivec4::y;
+    using glm::ivec4::z;
+    using glm::ivec4::w;
     ivec4(glm::ivec4 raw) : glm::ivec4(raw) {}
 };
 
@@ -242,6 +269,10 @@ struct Serialization<ivec4>
 struct [[refl]] quat : public glm::quat
 {
     using glm::quat::quat;
+    using glm::quat::x;
+    using glm::quat::y;
+    using glm::quat::z;
+    using glm::quat::w;
     quat(glm::quat raw) : glm::quat(raw) {}
 };
 

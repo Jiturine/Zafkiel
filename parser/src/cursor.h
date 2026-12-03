@@ -15,6 +15,7 @@ class Cursor
     CXSourceLocation GetLocation() const;
     std::string GetAnnotateAttr() const;
     CX_CXXAccessSpecifier GetAccessSpecifier() const;
+    bool IsFieldUsingDeclaration() const;
 
     std::string GetKindName() const;
 

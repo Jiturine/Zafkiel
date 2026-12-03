@@ -9,13 +9,14 @@ class VulkanDevice;
 class VulkanFrameBuffer;
 class VulkanRenderPass;
 class VulkanGraphicsPipeline;
+class VulkanComputePipeline;
 class VulkanRHI;
 class VulkanTextureBase;
 class VulkanViewport;
 
-vk::PipelineStageFlags ImageLayoutToPipelineStage(ImageLayout layout);
+vk::PipelineStageFlags RHIPipelineStageToVulkanType(RHIPipelineStage stages);
 
-vk::AccessFlags ImageLayoutToAccessMask(ImageLayout layout);
+vk::AccessFlags RHIAccessFlagsToVulkanType(RHIAccessFlags access);
 
 class VulkanCommandContext
 {
@@ -27,11 +28,6 @@ class VulkanCommandContext
     void NewPayload();
 
     void EndPayload();
-
-    void ImageMemoryBarrier(VulkanTextureBase *texture,
-                            vk::AccessFlags srcAccessMask, vk::AccessFlags dstAccessMask,
-                            vk::ImageLayout oldLayout, vk::ImageLayout newLayout,
-                            vk::PipelineStageFlags srcStageMask, vk::PipelineStageFlags dstStageMask);
 
     VulkanCommandBuffer *GetCommandBuffer();
   
@@ -58,6 +54,16 @@ class VulkanGraphicsContext : public RHIGraphicsContext, public VulkanCommandCon
     virtual void WriteBuffer(RHIBuffer *buffer, Buffer data) override;
 
     virtual void UpdateUniformBuffer(RHIBuffer *uniformBuffer, Buffer data) override;
+
+    virtual void UpdateTexture2D(RHITexture *texture, const RHITextureUpdateRegion &region, Buffer data) override;
+
+    virtual void CopyTextureToBuffer(RHITexture *texture, RHIBuffer *buffer,
+                                     const RHITextureToBufferCopyRegion &region) override;
+
+    virtual ScopedBuffer ReadBuffer(RHIBuffer *buffer, uint32 offset, uint32 size) override;
+
+    virtual void ResourceBarrier(const std::vector<RHITextureBarrier> &textureBarriers,
+                                 const std::vector<RHIBufferBarrier> &bufferBarriers) override;
   
     virtual void BeginRenderPass(const RHIRenderPassInfo &renderPassInfo) override;
 
@@ -65,30 +71,32 @@ class VulkanGraphicsContext : public RHIGraphicsContext, public VulkanCommandCon
 
     virtual void BindGraphicsPipeline(RHIGraphicsPipeline *pipeline) override;
 
+    virtual void BindComputePipeline(RHIComputePipeline *pipeline) override;
+
     virtual void DrawIndexed(RHIBuffer *vertexBuffer, RHIBuffer *indexBuffer, uint32 indexCount = 0) override;
 
+    virtual void Dispatch(uint32 groupCountX, uint32 groupCountY, uint32 groupCountZ) override;
+
     virtual void SetStaticUniformBuffer(const std::string &name, RHIBuffer *uniformBuffer) override;
+
+    virtual void SetScissorRect(const RHIScissorRect &rect) override;
 
     virtual void Present(RHIViewport *viewport) override;
 
     virtual void Finalize() override;
     
-    virtual void Submit() override;
+    virtual RHISubmitResult Submit() override;
 
   private:
     void ApplyStaticUniformBuffers(RHIShader *shader);
 
     std::unordered_map<std::string, RHIBuffer *> staticUniformBuffers;
 
-    VulkanViewport *currentViewport;
-
-    Scope<RHIRenderPassInfo> currentRenderPassInfo; 
-
-    VulkanRenderPass *currentRenderPass;
-
-    VulkanFrameBuffer *currentFrameBuffer;
-
-    VulkanGraphicsPipeline *currentGraphicsPipeline;
+    Scope<RHIRenderPassInfo> currentRenderPassInfo;
+    VulkanRenderPass *currentRenderPass = nullptr;
+    VulkanFrameBuffer *currentFrameBuffer = nullptr;
+    VulkanGraphicsPipeline *currentGraphicsPipeline = nullptr;
+    VulkanComputePipeline *currentComputePipeline = nullptr;
 };
 
 }

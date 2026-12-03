@@ -11,9 +11,14 @@ class Application : public Singleton<Application, false>
     virtual ~Application() = default;
     void PushLayer(Ref<Layer> layer);
     void Run();
-    void Exit() { running = false; }
+    void Exit(int code = 0) { running = false; exitRequested = true; exitCode = code; }
+    int GetExitCode() const { return exitCode; }
     std::vector<Ref<Layer>> layers;
 
-    bool running;
+    bool running = false;
+
+  private:
+    bool exitRequested = false;
+    int exitCode = 0;
 };
 }

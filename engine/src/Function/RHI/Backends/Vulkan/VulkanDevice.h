@@ -10,12 +10,12 @@ namespace Zafkiel
 {
 
 class VulkanQueue;
-class VulkanRHI;
 
 class VulkanDevice
 {
   public:
-    VulkanDevice(vk::raii::PhysicalDevice physicalDevice, VulkanRHI &rhi);
+    explicit VulkanDevice(vk::raii::PhysicalDevice physicalDevice);
+    ~VulkanDevice();
   
     vk::raii::PhysicalDevice &GetPhysicalHandle() { return physicalDevice; }
     
@@ -32,6 +32,8 @@ class VulkanDevice
     VulkanRenderPassManager &GetRenderPassManager() { return *renderPassManager.get(); }
 
     uint32 GetMinUniformBufferOffsetAlignment() const { return minUniformBufferOffsetAlignment; }
+
+    void NotifySubmitted(RHISubmissionId submission);
 
     friend class VulkanSwapchain;
 
@@ -52,8 +54,6 @@ class VulkanDevice
 
     VulkanQueue *presentQueue;
   
-    VulkanRHI &rhi;
-
     uint32 minUniformBufferOffsetAlignment;
 };
 }

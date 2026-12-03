@@ -6,24 +6,27 @@ namespace Zafkiel
 {
 
 using EntityID = entt::entity;
+class World;
+enum class ReparentMode { KeepLocal, KeepWorld };
 
 class Entity
 {
   public:
     Entity() : registry(nullptr), handle(entt::null), uuid() {}
 
-    Entity(EntityID handle, entt::registry &registry, UUID uuid = UUID())
-        : registry(&registry), handle(handle), uuid(uuid) {}
+    Entity(EntityID handle, entt::registry &registry, UUID uuid, World *world)
+        : registry(&registry), handle(handle), uuid(uuid), world(world) {}
 
     Entity &operator=(const Entity &other) = default;
     Entity(const Entity &other) = default;
 
     Entity(Entity &&other) noexcept
-        : registry(other.registry), handle(other.handle), uuid(other.uuid)
+        : registry(other.registry), handle(other.handle), uuid(other.uuid), world(other.world)
     {
         other.registry = nullptr;
         other.handle = entt::null;
         other.uuid = 0;
+        other.world = nullptr;
     }
 
     Entity &operator=(Entity &&other) noexcept
@@ -33,9 +36,11 @@ class Entity
             registry = other.registry;
             handle = other.handle;
             uuid = other.uuid;
+            world = other.world;
             other.registry = nullptr;
             other.handle = entt::null;
             other.uuid = 0;
+            other.world = nullptr;
         }
         return *this;
     }
@@ -47,7 +52,7 @@ class Entity
 
     operator bool() const
     {
-        return handle != entt::null && uuid != 0 && registry;
+        return handle != entt::null && uuid != 0 && registry && registry->valid(handle);
     }
 
     template <typename T>
@@ -74,20 +79,21 @@ class Entity
         registry->erase<T>(handle);
     }
 
-    void Destroy()
-    {
-        registry->destroy(handle);
-    }
-
     bool HasParent() const;
 
     Entity GetParent() const;
 
-    void SetParent(Entity parent);
+    bool SetParent(Entity parent, ReparentMode mode = ReparentMode::KeepWorld);
 
     bool HasChildren() const;
 
     std::vector<Entity> GetChildren() const;
+
+    mat4 GetWorldMatrix() const;
+
+    bool SetWorldMatrix(const mat4 &matrix);
+
+    World *GetWorld() const { return world; }
 
     UUID GetUUID() const;
 
@@ -98,12 +104,9 @@ class Entity
     static const Entity null;
 
   private:
-    void RemoveChild(Entity child);
-
-    void AddChild(Entity child);
-
     entt::registry *registry;
     EntityID handle;
     UUID uuid;
+    World *world = nullptr;
 };
 }

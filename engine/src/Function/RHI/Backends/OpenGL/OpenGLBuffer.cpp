@@ -21,12 +21,10 @@ GLenum ShaderDataTypeToOpenGLBaseType(ShaderFundamentalType type)
     case UInt2: return GL_UNSIGNED_INT;
     case UInt3: return GL_UNSIGNED_INT;
     case UInt4: return GL_UNSIGNED_INT;
-    case Bool: return GL_BOOL;
-    case None:
-        Log::Error("Unknown ShaderDataType!");
-        break;
+    case Bool: { Log::Error("Boolean OpenGL vertex attributes are unsupported"); return 0; }
+    case None: { Log::Error("Unknown OpenGL shader data type"); return 0; }
     }
-    return 0;
+    { Log::Error("Unknown OpenGL shader data type"); return 0; }
 }
 
 uint32 ShaderDataTypeCount(ShaderFundamentalType type)
@@ -49,37 +47,15 @@ uint32 ShaderDataTypeCount(ShaderFundamentalType type)
     case UInt3: return 3;
     case UInt4: return 4;
     case Bool: return 1;
-    case None:
-        Log::Error("Unknown ShaderDataType!");
-        break;
+    case None: { Log::Error("Unknown OpenGL shader data type"); return 0; }
     }
-    return 0;
+    { Log::Error("Unknown OpenGL shader data type"); return 0; }
 }
 
 OpenGLBuffer::OpenGLBuffer(const RHIBufferDesc &desc, const void *data)
     : RHIBuffer(desc)
 {
     glCreateBuffers(1, &handle);
-    
-    GLenum target;
-    if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::VertexBuffer))
-    {
-        target = GL_ARRAY_BUFFER;
-    }
-    else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::IndexBuffer))
-    {
-        target = GL_ELEMENT_ARRAY_BUFFER;
-    }
-    else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::UniformBuffer))
-    {
-        target = GL_UNIFORM_BUFFER;
-    }
-    else 
-    {
-        Log::Error("Unknown BufferTarget!");
-    }
-
-    glBindBuffer(target, handle);
 
     GLenum usage;
     if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::Static))
@@ -90,12 +66,9 @@ OpenGLBuffer::OpenGLBuffer(const RHIBufferDesc &desc, const void *data)
     {
         usage = GL_DYNAMIC_DRAW;
     }
-    else 
-    {
-        Log::Error("Unknown BufferUsage!");
-    }
+    else Log::Fatal("OpenGL buffer must be Static or Dynamic");
 
-    glBufferData(target, desc.size, data, usage);
+    glNamedBufferData(handle, desc.size, data, usage);
 }
 
 OpenGLBuffer::~OpenGLBuffer()
@@ -111,8 +84,15 @@ GLenum OpenGLBuffer::GetType() const
         return GL_ELEMENT_ARRAY_BUFFER;
     else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::UniformBuffer))
         return GL_UNIFORM_BUFFER;
-    else Log::Error("Unknown GLBuffer Type!");
-    return GL_NONE;
+    else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::StorageBuffer))
+        return GL_SHADER_STORAGE_BUFFER;
+    else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::IndirectBuffer))
+        return GL_DRAW_INDIRECT_BUFFER;
+    else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::CopySource))
+        return GL_COPY_READ_BUFFER;
+    else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::CopyDestination))
+        return GL_COPY_WRITE_BUFFER;
+    { Log::Error("OpenGL buffer has no bindable usage"); return GL_NONE; }
 }
 
 }

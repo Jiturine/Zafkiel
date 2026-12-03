@@ -59,7 +59,7 @@ AnyRef Property_Impl<Ptr>::Call(AnyRef &instance) const
 {
     using ClassType = property_traits<Ptr>::ClassType;
     if (GetType<ClassType>() != GetOwner())
-        throw std::runtime_error("Type mismatch");
+        Log::Error("Type mismatch");
     auto &obj = instance.As<ClassType>();
     auto &val = obj.*accessor;
     return val;
@@ -70,7 +70,7 @@ AnyRef Property_Impl<Ptr>::Call(const AnyRef &instance) const
 {
     using ClassType = property_traits<Ptr>::ClassType;
     if (GetType<ClassType>() != GetOwner())
-        throw std::runtime_error("Type mismatch");
+        Log::Error("Type mismatch");
     auto &obj = instance.As<ClassType>();
     const auto &val = obj.*accessor;
     return val;
@@ -91,7 +91,10 @@ template <typename Ptr>
 ClassTypeInfo<T> &ClassTypeInfo<T>::AddProperty(Ptr accessor, const std::string &name)
 {
     Class &info = GetInfo();
-    info.AddProperty(PropertyTypeInfo<Ptr>::Register(name, accessor).GetInfo());
+    // &Derived::member 可能仍是 Base::*，需归一到实际反射对象的类型。
+    using ValueType = typename property_traits<Ptr>::ValueType;
+    auto member = static_cast<ValueType T::*>(accessor);
+    info.AddProperty(PropertyTypeInfo<decltype(member)>::Register(name, member).GetInfo());
     return ClassTypeInfo<T>::Instance();
 }
 

@@ -14,39 +14,6 @@ if (NOT TARGET EnTT)
     add_subdirectory(entt)
 endif()
 
-if (NOT TARGET imgui)
-    add_library(imgui STATIC 
-        imgui/imgui.cpp
-        imgui/imgui_demo.cpp
-        imgui/imgui_draw.cpp
-        imgui/imgui_widgets.cpp
-        imgui/imgui_tables.cpp
-        imgui/backends/imgui_impl_sdl3.cpp
-        imgui/backends/imgui_impl_opengl3.cpp
-        imgui/backends/imgui_impl_vulkan.cpp
-    )
-    target_include_directories(imgui PUBLIC
-        SDL/include
-        imgui
-        imgui/backends/
-        vulkanSDK/include
-    )
-endif()
-
-if (NOT TARGET imguizmo)
-    add_library(imguizmo STATIC
-        imguizmo/ImGuizmo.cpp
-        imguizmo/GraphEditor.cpp
-        imguizmo/ImCurveEdit.cpp
-        imguizmo/ImGradient.cpp
-        imguizmo/ImSequencer.cpp
-    )
-    target_include_directories(imguizmo PUBLIC
-        imguizmo
-    )
-    target_link_libraries(imguizmo PUBLIC imgui)
-endif()
-
 if (NOT TARGET SDL3::SDL3)
     set(SDL_OPENGLES OFF)
     add_subdirectory(SDL)
@@ -57,6 +24,9 @@ if (NOT TARGET glad)
 endif()
 
 if (NOT TARGET glm)
+    if(WIN32)
+        set(GLM_BUILD_LIBRARY OFF CACHE BOOL "Use header-only GLM" FORCE)
+    endif()
     add_subdirectory(glm)
 endif()
 
@@ -83,11 +53,16 @@ if (NOT TARGET vulkan)
     add_subdirectory(vulkanSDK)
 endif()
 
-if (NOT TARGET shaderc)
+if (NOT WIN32 AND NOT TARGET shaderc_util)
     add_subdirectory(shaderc)
 endif()
 
 if (NOT TARGET msdf-atlas-gen)
+    if(WIN32)
+        set(MSDF_ATLAS_DYNAMIC_RUNTIME ON CACHE BOOL "" FORCE)
+        set(MSDFGEN_DYNAMIC_RUNTIME ON CACHE BOOL "" FORCE)
+        set(MSDF_ATLAS_BUILD_STANDALONE OFF CACHE BOOL "" FORCE)
+    endif()
     set(MSDF_ATLAS_USE_VCPKG off)
     set(MSDF_ATLAS_USE_SKIA OFF CACHE BOOL "" FORCE)
     add_subdirectory(msdf-atlas-gen)
@@ -96,4 +71,8 @@ endif()
 if (NOT TARGET peglib)
     set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
     add_subdirectory(cpp-peglib)
+endif()
+
+if (NOT TARGET icuuc)
+    add_subdirectory(icu)
 endif()

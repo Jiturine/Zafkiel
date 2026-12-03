@@ -25,13 +25,13 @@ namespace Zafkiel
             return component;
         }
 
-        public bool HasScript<T>() where T : Entity
+        public bool HasScript<T>() where T : Script
         {
             Type scriptType = typeof(T);
             return InternalCalls.Entity_HasScript(_uuid, scriptType);
         }
 
-        public T GetScript<T>() where T : Entity
+        public T GetScript<T>() where T : Script
         {
             if (!HasScript<T>())
                 return null;

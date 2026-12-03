@@ -78,12 +78,15 @@ class VulkanCommandBuffer
 
     void FreeMemory();
 
-    void SetSubmitted();
+    void SetSubmitted(RHISubmissionId submission);
+
+    bool TryRecycle(RHISubmissionId completedSubmission);
 
   private:
     VulkanDevice &device;
     VulkanCommandPool &commandPool;
     VulkanCommandBufferState state = VulkanCommandBufferState::NotAllocated;
+    RHISubmissionId submission = 0;
     vk::raii::CommandBuffer handle;
 };
 

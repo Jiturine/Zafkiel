@@ -5,10 +5,15 @@
 namespace Zafkiel 
 {
 VulkanDescriptorManager::VulkanDescriptorManager(VulkanDevice &device)
-    : descriptorPool(nullptr), device(device)
+    : device(device)
+{
+    descriptorPools.push_back(CreateDescriptorPool());
+}
+
+vk::raii::DescriptorPool VulkanDescriptorManager::CreateDescriptorPool()
 {
     vk::DescriptorPoolCreateInfo descriptorPoolCreateInfo;
-    constexpr uint32 descriptorCount = 1000, maxSets = 100;
+    constexpr uint32 descriptorCount = 4096, maxSets = 256;
     
     std::vector<vk::DescriptorPoolSize> poolSizes(11);
 
@@ -28,54 +33,89 @@ VulkanDescriptorManager::VulkanDescriptorManager(VulkanDevice &device)
                             .setPoolSizes(poolSizes)
                             .setFlags(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet);
 
-    descriptorPool = device.GetHandle().createDescriptorPool(descriptorPoolCreateInfo);
+    return device.GetHandle().createDescriptorPool(descriptorPoolCreateInfo);
 }
 
-DescriptorSetHashKey CalculateDescriptorSetHashKey( VulkanShader *shader,
+VulkanDescriptorSetKey MakeDescriptorSetKey(VulkanShader *shader,
     const std::vector<std::optional<VulkanBuffer *>> &bufferInfos,
-    const std::vector<std::optional<VulkanTexture *>> &imageInfos)
+    const std::vector<std::optional<VulkanTextureBase *>> &imageInfos)
 {
-    uint64 hash = shader->GetShaderKey();
-    std::vector<uint64> resourceHashes;
-
-    auto &SRT = shader->GetShaderResourceTable();
-    
-    for (auto &bufferInfo : bufferInfos)
+    VulkanDescriptorSetKey key;
+    key.shader = shader->GetShaderId();
+    key.buffers.reserve(bufferInfos.size());
+    for (const auto &bufferInfo : bufferInfos)
     {
-        if (!bufferInfo.has_value()) continue;
-
-        VkBuffer vkBuffer = *bufferInfo.value()->GetBuffer();
-
-        resourceHashes.push_back(reinterpret_cast<uint64>(vkBuffer));
+        const VkBuffer buffer = bufferInfo.has_value() ? *bufferInfo.value()->GetBuffer() : VK_NULL_HANDLE;
+        key.buffers.push_back(reinterpret_cast<uint64>(buffer));
     }
 
-    for (auto imageInfo : imageInfos)
+    key.images.reserve(imageInfos.size());
+    for (const auto &imageInfo : imageInfos)
     {
-        if (!imageInfo.has_value()) continue;
-
-        VkImageView imageView = *imageInfo.value()->GetImageView();
-        VkSampler sampler = *imageInfo.value()->GetSampler();
-
-        uint64 resourceHash = reinterpret_cast<uint64>(imageView);
-        resourceHash ^= reinterpret_cast<uint64>(sampler);
-
-        resourceHashes.push_back(resourceHash);
+        if (imageInfo.has_value())
+        {
+            const VkImageView imageView = *imageInfo.value()->GetImageView();
+            const VkSampler sampler = *imageInfo.value()->GetSampler();
+            key.images.emplace_back(
+                reinterpret_cast<uint64>(imageView), reinterpret_cast<uint64>(sampler));
+        }
+        else
+            key.images.emplace_back(0, 0);
     }
 
-    for (auto h : resourceHashes)
-    {
-        hash ^= h + 0x9e3779b9 + (hash << 6) + (hash >> 2);
-    }
+    return key;
+}
 
+size_t VulkanDescriptorSetKeyHash::operator()(const VulkanDescriptorSetKey &key) const
+{
+    size_t hash = std::hash<uint64>{}(key.shader);
+    auto combine = [&hash](uint64 value)
+    {
+        hash ^= std::hash<uint64>{}(value) + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
+    };
+    for (uint64 buffer : key.buffers)
+        combine(buffer);
+    for (const auto &[imageView, sampler] : key.images)
+    {
+        combine(imageView);
+        combine(sampler);
+    }
     return hash;
+}
+
+vk::raii::DescriptorSet VulkanDescriptorManager::AllocateDescriptorSet(
+    vk::raii::DescriptorSetLayout &layout)
+{
+    VkDescriptorSet rawSet = VK_NULL_HANDLE;
+    auto allocate = [&](vk::raii::DescriptorPool &pool)
+    {
+        vk::DescriptorSetAllocateInfo allocInfo;
+        allocInfo.setDescriptorPool(*pool)
+                 .setDescriptorSetCount(1)
+                 .setSetLayouts(*layout);
+        return device.GetHandle().getDispatcher()->vkAllocateDescriptorSets(
+            static_cast<VkDevice>(*device.GetHandle()),
+            reinterpret_cast<const VkDescriptorSetAllocateInfo *>(&allocInfo), &rawSet);
+    };
+
+    VkResult result = allocate(descriptorPools.back());
+    if (result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL)
+    {
+        descriptorPools.push_back(CreateDescriptorPool());
+        result = allocate(descriptorPools.back());
+    }
+    if (result != VK_SUCCESS)
+        Log::Fatal("Failed allocating Vulkan descriptor set: {}", static_cast<int>(result));
+    return vk::raii::DescriptorSet(device.GetHandle(), rawSet,
+                                  static_cast<VkDescriptorPool>(*descriptorPools.back()));
 }
 
 
 vk::raii::DescriptorSetLayout &VulkanDescriptorManager::GetOrCreateDescriptorSetLayout(VulkanShader *shader)
 {
-    if (descriptorSetLayouts.contains(shader->GetShaderKey()))
+    if (descriptorSetLayouts.contains(shader->GetShaderId()))
     {
-        return descriptorSetLayouts[shader->GetShaderKey()].value();
+        return descriptorSetLayouts.at(shader->GetShaderId()).value();
     }
 
     auto &SRT = shader->GetShaderResourceTable();
@@ -101,6 +141,22 @@ vk::raii::DescriptorSetLayout &VulkanDescriptorManager::GetOrCreateDescriptorSet
                          .setStageFlags(vk::ShaderStageFlagBits::eAll);
             bindings.push_back(layoutBinding);
         }
+        else if (resourceTypeInfo.type->GetCategory() == ShaderReflection::ResourceTypeCategory::StorageBuffer)
+        {
+            vk::DescriptorSetLayoutBinding layoutBinding;
+            layoutBinding.setBinding(binding).setDescriptorCount(1)
+                         .setDescriptorType(vk::DescriptorType::eStorageBuffer)
+                         .setStageFlags(vk::ShaderStageFlagBits::eAll);
+            bindings.push_back(layoutBinding);
+        }
+        else if (resourceTypeInfo.type->GetCategory() == ShaderReflection::ResourceTypeCategory::StorageImage)
+        {
+            vk::DescriptorSetLayoutBinding layoutBinding;
+            layoutBinding.setBinding(binding).setDescriptorCount(1)
+                         .setDescriptorType(vk::DescriptorType::eStorageImage)
+                         .setStageFlags(vk::ShaderStageFlagBits::eAll);
+            bindings.push_back(layoutBinding);
+        }
     }
 
     vk::DescriptorSetLayoutCreateInfo setLayoutCreateInfo;
@@ -108,38 +164,84 @@ vk::raii::DescriptorSetLayout &VulkanDescriptorManager::GetOrCreateDescriptorSet
 
     auto descriptorSetLayout = device.GetHandle().createDescriptorSetLayout(setLayoutCreateInfo);
 
-    descriptorSetLayouts[shader->GetShaderKey()] = MoveTemp(descriptorSetLayout);
+    descriptorSetLayouts[shader->GetShaderId()] = MoveTemp(descriptorSetLayout);
 
-    return descriptorSetLayouts[shader->GetShaderKey()].value();
+    return descriptorSetLayouts.at(shader->GetShaderId()).value();
 }
 
-vk::raii::DescriptorSet &VulkanDescriptorManager::GetOrCreateDescriptorSet(
+VulkanDescriptorSetResult VulkanDescriptorManager::GetOrCreateDescriptorSet(
     VulkanShader *shader,
     const std::vector<std::optional<VulkanBuffer *>> &bufferInfos,
-    const std::vector<std::optional<VulkanTexture *>> &imageInfos)
+    const std::vector<std::optional<VulkanTextureBase *>> &imageInfos)
 {
-    DescriptorSetHashKey hashKey = CalculateDescriptorSetHashKey(shader, bufferInfos, imageInfos);
+    VulkanDescriptorSetKey key = MakeDescriptorSetKey(shader, bufferInfos, imageInfos);
 
-    if (descriptorSetCache.contains(hashKey))
+    if (auto found = descriptorSetCache.find(key); found != descriptorSetCache.end())
     {
-        return descriptorSetCache[hashKey].value();
+        DescriptorSetEntry &entry = found->second;
+        entry.pendingUse = true;
+        entry.retired = false;
+        return {*entry.descriptorSet.value(), false};
     }
 
-    vk::DescriptorSetAllocateInfo allocInfo;
-    allocInfo.setDescriptorPool(*descriptorPool)
-             .setDescriptorSetCount(1)
-             .setSetLayouts(*GetOrCreateDescriptorSetLayout(shader));
+    DescriptorSetEntry &entry = descriptorSetCache[MoveTemp(key)];
+    entry.descriptorSet = AllocateDescriptorSet(GetOrCreateDescriptorSetLayout(shader));
+    entry.buffers.reserve(bufferInfos.size());
+    for (const auto buffer : bufferInfos)
+        if (buffer) entry.buffers.emplace_back(buffer.value());
+    entry.images.reserve(imageInfos.size());
+    for (const auto image : imageInfos)
+        if (image) entry.images.emplace_back(image.value());
+    entry.pendingUse = true;
 
-    auto descriptorSets = device.GetHandle().allocateDescriptorSets(allocInfo);
-
-    descriptorSetCache[hashKey] = MoveTemp(descriptorSets[0]);
-
-    return descriptorSetCache[hashKey].value();
+    return {*entry.descriptorSet.value(), true};
 }
 
 void VulkanDescriptorManager::ClearCache()
 {
-    descriptorSetCache.clear();
+    for (auto &[key, entry] : descriptorSetCache)
+        entry.retired = true;
+}
+
+void VulkanDescriptorManager::OnSubmitted(RHISubmissionId submission)
+{
+    if (submission == 0) return;
+    for (auto &[key, entry] : descriptorSetCache)
+    {
+        if (!entry.pendingUse) continue;
+        entry.pendingUse = false;
+        entry.lastUseSubmission = submission;
+    }
+}
+
+void VulkanDescriptorManager::Collect(RHISubmissionId completedSubmission)
+{
+    for (auto it = descriptorSetCache.begin(); it != descriptorSetCache.end();)
+    {
+        const DescriptorSetEntry &entry = it->second;
+        if (entry.retired && !entry.pendingUse && entry.lastUseSubmission <= completedSubmission)
+            it = descriptorSetCache.erase(it);
+        else
+            ++it;
+    }
+
+    // 不依赖经过多少帧来限制缓存大小；只有最后一次 GPU 使用已经完成的描述符集，
+    // 才能按最近最少使用策略从缓存中移除。
+    constexpr size_t TargetCacheSize = 64;
+    while (descriptorSetCache.size() > TargetCacheSize)
+    {
+        auto oldest = descriptorSetCache.end();
+        for (auto it = descriptorSetCache.begin(); it != descriptorSetCache.end(); ++it)
+        {
+            const DescriptorSetEntry &entry = it->second;
+            if (entry.pendingUse || entry.lastUseSubmission > completedSubmission) continue;
+            if (oldest == descriptorSetCache.end() ||
+                entry.lastUseSubmission < oldest->second.lastUseSubmission)
+                oldest = it;
+        }
+        if (oldest == descriptorSetCache.end()) break;
+        descriptorSetCache.erase(oldest);
+    }
 }
 
 }

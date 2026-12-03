@@ -61,12 +61,17 @@ void Input::ProcessEvent(SDL_Event &e)
 
     case SDL_EVENT_KEY_DOWN:
         keyState[e.key.key] = true;
-        keyPressed[e.key.key] = true;
+        if (!e.key.repeat) keyPressed[e.key.key] = true;
         break;
 
     case SDL_EVENT_KEY_UP:
         keyState[e.key.key] = false;
         keyReleased[e.key.key] = true;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        for (auto &[key, down] : keyState) down = false;
+        for (auto &[button, down] : mouseButtonState) down = false;
+        ClearState();
         break;
     }
 }

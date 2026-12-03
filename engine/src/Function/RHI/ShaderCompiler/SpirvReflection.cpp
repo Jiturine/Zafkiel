@@ -9,7 +9,17 @@ static std::unordered_map<ShaderStage::Stage, uint32> shaderStageBindingOffset
     {ShaderStage::Vertex, 0},
     {ShaderStage::Fragment, 16},
     {ShaderStage::Geometry, 32},
+    {ShaderStage::Compute, 0},
 };
+
+static ResourceAccess GetResourceAccess(const spirv_cross::Compiler &compiler, uint32 id)
+{
+    const bool nonReadable = compiler.has_decoration(id, spv::DecorationNonReadable);
+    const bool nonWritable = compiler.has_decoration(id, spv::DecorationNonWritable);
+    if (nonWritable && !nonReadable) return ResourceAccess::ReadOnly;
+    if (nonReadable && !nonWritable) return ResourceAccess::WriteOnly;
+    return ResourceAccess::ReadWrite;
+}
 
 SpirvReflection::SpirvReflection(Buffer spirvCode, std::vector<std::string> staticUniformBuffers, GraphicsAPI api, ShaderStage::Stage stage)
 {
@@ -35,8 +45,13 @@ SpirvReflection::SpirvReflection(Buffer spirvCode, std::vector<std::string> stat
 
         if (api == GraphicsAPI::OpenGL)
         {
-            binding -= shaderStageBindingOffset[stage];
+            const uint32 offset = shaderStageBindingOffset.at(stage);
+            if (binding < offset)
+                Log::Fatal("OpenGL uniform binding is below its shader-stage binding range");
+            binding -= offset;
         }
+        else if (set != static_cast<uint32>(stage == ShaderStage::Compute ? 0 : stage))
+            Log::Fatal("Vulkan shader descriptor set must match its shader stage");
 
         // 解析结构体类型
         auto structType = ParseStructType(*compiler, type)->As<ShaderReflection::Struct>();
@@ -57,8 +72,11 @@ SpirvReflection::SpirvReflection(Buffer spirvCode, std::vector<std::string> stat
             shaderResourceTable->resourceTypeInfos.resize(binding + 1);
         }
 
-        shaderResourceTable->resourceTypeInfos[binding] = {name, shaderResourceTable->customResourceTypes[typeName].get()};
-        shaderResourceTable->resourceNameToBinding[name] = binding;
+        if (shaderResourceTable->resourceTypeInfos[binding].type)
+            Log::Fatal("Multiple shader resources use the same binding");
+        shaderResourceTable->resourceTypeInfos[binding] = {name, shaderResourceTable->customResourceTypes.at(typeName).get()};
+        if (!shaderResourceTable->resourceNameToBinding.emplace(name, binding).second)
+            Log::Fatal("Multiple shader resources use the same name");
     }
 
     // 处理 Sampled Images (纹理)
@@ -72,23 +90,22 @@ SpirvReflection::SpirvReflection(Buffer spirvCode, std::vector<std::string> stat
 
         if (api == GraphicsAPI::OpenGL)
         {
-            binding -= shaderStageBindingOffset[stage];
+            const uint32 offset = shaderStageBindingOffset.at(stage);
+            if (binding < offset)
+                Log::Fatal("OpenGL image binding is below its shader-stage binding range");
+            binding -= offset;
         }
+        else if (set != static_cast<uint32>(stage == ShaderStage::Compute ? 0 : stage))
+            Log::Fatal("Vulkan shader descriptor set must match its shader stage");
 
         const auto &type = compiler->get_type(image.type_id);
         const auto &imageType = type.image;
 
         // 确定采样器类型
-        ShaderReflection::SamplerType samplerType = ShaderReflection::SamplerType::Texture2D;
-        if (imageType.dim == spv::Dim2D)
-        {
-            samplerType = ShaderReflection::SamplerType::Texture2D;
-        }
-        // else if (imageType.dim == spv::DimCube)
-        // {
-        //     samplerType = ShaderReflection::SamplerType::TextureCube;
-        // }
-        // 可以添加更多类型...
+        if ((imageType.dim != spv::Dim2D && imageType.dim != spv::DimCube) || imageType.arrayed || !type.array.empty())
+            Log::Fatal("Only non-arrayed Texture2D and TextureCube sampled resources are supported");
+        const auto samplerType = imageType.dim == spv::DimCube
+            ? ShaderReflection::SamplerType::TextureCube : ShaderReflection::SamplerType::Texture2D;
 
         // 存储资源信息
         if (binding >= shaderResourceTable->resourceTypeInfos.size())
@@ -96,19 +113,86 @@ SpirvReflection::SpirvReflection(Buffer spirvCode, std::vector<std::string> stat
             shaderResourceTable->resourceTypeInfos.resize(binding + 1);
         }
 
+        if (shaderResourceTable->resourceTypeInfos[binding].type)
+            Log::Fatal("Multiple shader resources use the same binding");
         shaderResourceTable->resourceTypeInfos[binding] = {name, ShaderReflection::GetSampledImageType(samplerType)};
-        shaderResourceTable->resourceNameToBinding[name] = binding;
+        if (!shaderResourceTable->resourceNameToBinding.emplace(name, binding).second)
+            Log::Fatal("Multiple shader resources use the same name");
+    }
+
+
+    for (const auto &storageBuffer : resources.storage_buffers)
+    {
+        const std::string name = compiler->get_name(storageBuffer.id);
+        uint32 set = compiler->get_decoration(storageBuffer.id, spv::DecorationDescriptorSet);
+        uint32 binding = compiler->get_decoration(storageBuffer.id, spv::DecorationBinding);
+        if (api == GraphicsAPI::OpenGL)
+        {
+            const uint32 offset = shaderStageBindingOffset.at(stage);
+            if (binding < offset) Log::Fatal("OpenGL storage-buffer binding is below its shader-stage range");
+            binding -= offset;
+        }
+        else if (set != static_cast<uint32>(stage == ShaderStage::Compute ? 0 : stage))
+            Log::Fatal("Vulkan shader descriptor set must match its shader stage");
+
+        if (binding >= shaderResourceTable->resourceTypeInfos.size())
+            shaderResourceTable->resourceTypeInfos.resize(binding + 1);
+        const std::string typeName = std::format("StorageBuffer_{}", binding);
+        shaderResourceTable->customResourceTypes[typeName] =
+            CreateScope<StorageBuffer>(GetResourceAccess(*compiler, storageBuffer.id));
+        shaderResourceTable->resourceTypeInfos[binding] =
+            {name, shaderResourceTable->customResourceTypes.at(typeName).get()};
+        if (!shaderResourceTable->resourceNameToBinding.emplace(name, binding).second)
+            Log::Fatal("Multiple shader resources use the same name");
+    }
+
+    for (const auto &storageImage : resources.storage_images)
+    {
+        const std::string name = compiler->get_name(storageImage.id);
+        uint32 set = compiler->get_decoration(storageImage.id, spv::DecorationDescriptorSet);
+        uint32 binding = compiler->get_decoration(storageImage.id, spv::DecorationBinding);
+        if (api == GraphicsAPI::OpenGL)
+        {
+            const uint32 offset = shaderStageBindingOffset.at(stage);
+            if (binding < offset) Log::Fatal("OpenGL storage-image binding is below its shader-stage range");
+            binding -= offset;
+        }
+        else if (set != static_cast<uint32>(stage == ShaderStage::Compute ? 0 : stage))
+            Log::Fatal("Vulkan shader descriptor set must match its shader stage");
+
+        const auto &type = compiler->get_type(storageImage.type_id);
+        if (type.image.dim != spv::Dim2D || type.image.arrayed || !type.array.empty())
+            Log::Fatal("Only non-arrayed Texture2D storage images are supported");
+        if (binding >= shaderResourceTable->resourceTypeInfos.size())
+            shaderResourceTable->resourceTypeInfos.resize(binding + 1);
+        const std::string typeName = std::format("StorageImage_{}", binding);
+        shaderResourceTable->customResourceTypes[typeName] =
+            CreateScope<StorageImage>(GetResourceAccess(*compiler, storageImage.id));
+        shaderResourceTable->resourceTypeInfos[binding] =
+            {name, shaderResourceTable->customResourceTypes.at(typeName).get()};
+        if (!shaderResourceTable->resourceNameToBinding.emplace(name, binding).second)
+            Log::Fatal("Multiple shader resources use the same name");
     }
 
     // 统计 buffer 和 image 数量
     uint32 bufferCount = 0, imageCount = 0;
-    for (auto resourceInfo : shaderResourceTable->resourceTypeInfos)
+    for (const auto &resourceInfo : shaderResourceTable->resourceTypeInfos)
     {
+        if (!resourceInfo.type)
+            Log::Fatal("Sparse shader resource bindings are not supported");
         if (resourceInfo.type->GetCategory() == ShaderReflection::ResourceTypeCategory::UniformBlock)
         {
             bufferCount++;
         }
         else if (resourceInfo.type->GetCategory() == ShaderReflection::ResourceTypeCategory::SampledImage)
+        {
+            imageCount++;
+        }
+        else if (resourceInfo.type->GetCategory() == ShaderReflection::ResourceTypeCategory::StorageBuffer)
+        {
+            bufferCount++;
+        }
+        else if (resourceInfo.type->GetCategory() == ShaderReflection::ResourceTypeCategory::StorageImage)
         {
             imageCount++;
         }
@@ -137,8 +221,7 @@ std::optional<ShaderVertexInput> SpirvReflection::GetVertexInputLayout()
         auto dataType = ParseFundamentalType(*compiler, type);
         if (!dataType)
         {
-            Log::Error("Failed to parse vertex input type!");
-            continue;
+            Log::Fatal("Failed to parse vertex input type");
         }
 
         auto fundamentalKind = dataType->As<ShaderReflection::Fundamental>()->GetKind();
@@ -178,8 +261,7 @@ const ShaderReflection::DataType *SpirvReflection::ParseDataType(const spirv_cro
     }
     else
     {
-        Log::Error("Unknown data type!");
-        return nullptr;
+        Log::Fatal("Unknown reflected shader data type");
     }
 }
 
@@ -213,8 +295,7 @@ const ShaderReflection::DataType *SpirvReflection::ParseStructType(const spirv_c
         auto memberType = ParseDataType(compiler, memberTypeId);
         if (!memberType)
         {
-            Log::Error("Failed to parse struct member type!");
-            continue;
+            Log::Fatal("Failed to parse reflected struct member type");
         }
 
         auto field = std::make_shared<ShaderReflection::Field>(memberName, structTypeObj.get(), memberType);
@@ -227,9 +308,27 @@ const ShaderReflection::DataType *SpirvReflection::ParseStructType(const spirv_c
 
 const ShaderReflection::DataType *SpirvReflection::ParseArrayType(const spirv_cross::Compiler &compiler, const spirv_cross::SPIRType &arrayType)
 {
-    // TODO: 实现数组类型解析
-    Log::Error("Array type parsing not implemented yet!");
-    return nullptr;
+    const ShaderReflection::DataType *elementType = nullptr;
+    if (arrayType.parent_type != 0)
+    {
+        elementType = ParseDataType(compiler, arrayType.parent_type);
+    }
+    else if (arrayType.basetype == spirv_cross::SPIRType::Struct)
+    {
+        elementType = ParseStructType(compiler, arrayType);
+    }
+    else
+    {
+        elementType = ParseFundamentalType(compiler, arrayType);
+    }
+
+    if (!elementType) return nullptr;
+
+    const std::string arrayName = std::format("Array_{}", static_cast<uint32>(arrayType.self));
+    if (!shaderResourceTable->customDataTypes.contains(arrayName))
+        shaderResourceTable->customDataTypes[arrayName] =
+            CreateScope<ShaderReflection::Array>(arrayName, elementType);
+    return shaderResourceTable->customDataTypes[arrayName].get();
 }
 
 const ShaderReflection::DataType *SpirvReflection::ParseFundamentalType(const spirv_cross::Compiler &compiler, const spirv_cross::SPIRType &fundamentalType)
@@ -286,8 +385,7 @@ const ShaderReflection::DataType *SpirvReflection::ParseFundamentalType(const sp
         }
     }
 
-    Log::Error("Unsupported fundamental type!");
-    return nullptr;
+    Log::Fatal("Unsupported reflected shader fundamental type");
 }
 
 void SpirvReflection::CalculateUniformFieldLayout(const spirv_cross::Compiler &compiler, const spirv_cross::SPIRType &type, const ShaderReflection::DataType *customType, ShaderReflection::UniformFieldLayout &layout)
@@ -315,45 +413,43 @@ void SpirvReflection::CalculateUniformFieldLayout(const spirv_cross::Compiler &c
             ShaderReflection::UniformFieldLayout memberLayout;
             memberLayout.offset = memberOffset;
 
+            const bool isArray = !memberType.array.empty();
+            const ShaderReflection::DataType *elementCustomType = memberCustomType;
+            const spirv_cross::SPIRType *elementSpirvType = &memberType;
+            if (isArray && memberCustomType->GetCategory() == ShaderReflection::DataTypeCategory::Array)
+            {
+                elementCustomType = memberCustomType->As<ShaderReflection::Array>()->GetElemType();
+                if (memberType.parent_type != 0)
+                    elementSpirvType = &compiler.get_type(memberType.parent_type);
+            }
+
             // 根据成员类型计算大小和递归布局
-            if (memberType.basetype == spirv_cross::SPIRType::Struct)
+            if (elementSpirvType->basetype == spirv_cross::SPIRType::Struct)
             {
                 // 嵌套结构体：递归计算其内部布局
-                CalculateUniformFieldLayout(compiler, memberType, memberCustomType, memberLayout);
+                CalculateUniformFieldLayout(compiler, *elementSpirvType, elementCustomType, memberLayout);
             }
             else
             {
                 // 基础类型：直接获取大小
                 memberLayout.size = compiler.get_declared_struct_member_size(type, i);
 
-                // 处理数组
-                if (!memberType.array.empty())
-                {
-                    memberLayout.isArray = true;
-                    memberLayout.arraySize = memberType.array[0];
-
-                    // 如果是数组，获取元素步长
-                    if (memberType.array.size() > 1)
-                    {
-                        // 多维数组，当前暂不支持
-                        Log::Warn("Multi-dimensional arrays not supported yet!");
-                    }
-                    else
-                    {
-                        // 一维数组，获取元素步长
-                        memberLayout.elemStride = compiler.type_struct_member_array_stride(type, i);
-                    }
-
-                    // 数组总大小 = 元素大小 * 数组长度
-                    memberLayout.size = memberLayout.elemStride * memberLayout.arraySize;
-                }
-
                 // 处理矩阵
-                if (memberType.columns > 1)
+                if (elementSpirvType->columns > 1)
                 {
                     // 获取矩阵步长
                     memberLayout.matrixStride = compiler.type_struct_member_matrix_stride(type, i);
                 }
+            }
+
+            if (isArray)
+            {
+                if (memberType.array.size() != 1)
+                    Log::Fatal("Multi-dimensional uniform arrays are not supported");
+                memberLayout.isArray = true;
+                memberLayout.arraySize = memberType.array[0];
+                memberLayout.elemStride = compiler.type_struct_member_array_stride(type, i);
+                memberLayout.size = memberLayout.elemStride * memberLayout.arraySize;
             }
 
             layout.children.push_back(memberLayout);
@@ -361,7 +457,7 @@ void SpirvReflection::CalculateUniformFieldLayout(const spirv_cross::Compiler &c
     }
     else
     {
-        Log::Error("CalculateUniformFieldLayout: Expected Struct type, got something else!");
+        Log::Fatal("Uniform field layout calculation requires a struct type");
     }
 }
 

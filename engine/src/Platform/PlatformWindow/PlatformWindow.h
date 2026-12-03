@@ -1,6 +1,5 @@
 #pragma once
 #include "Core/Base/GraphicsAPI.h"
-#include "Platform/Input/Keycode.h"
 #include <SDL3/SDL.h>
 
 namespace Zafkiel
@@ -32,7 +31,7 @@ class PlatformWindow : public RefCounted
     void SetHeight(uint32 newHeight) { height = newHeight; }
 
   protected:
-    SDL_Window *handle;
+    SDL_Window *handle = nullptr;
   
     size_t width;
     size_t height;

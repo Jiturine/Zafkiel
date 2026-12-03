@@ -14,7 +14,7 @@ class Panel : public Widget
     class Slot : public WidgetSlotBase<Slot>
     {
       public:
-        SizeRule sizeRule;
+        SizeRule sizeRule = SizeRule::Auto;
 
         HorizontalAlignmentRule horizontalAlignmentRule = HorizontalAlignmentRule::Fill;
 
@@ -106,9 +106,9 @@ class Panel : public Widget
 
     Space space;
 
-    vec2 size;
+    vec2 size = vec2(0.0f);
 
-    LayoutRule layoutRule;
+    LayoutRule layoutRule = LayoutRule::Vertical;
 
     std::vector<Slot> children;
 };

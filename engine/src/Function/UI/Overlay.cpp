@@ -35,7 +35,7 @@ uint32 Overlay::GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawEleme
     for (auto &arrangedChild : arrangedChildren)
     {
         maxLayerId = std::max(maxLayerId, 
-            arrangedChild.widget->Draw(allocatedGeometry, drawElementList, widgetGeometryList, this, maxLayerId + ((curChildIndex != 0) ? 1 : 0)));
+            arrangedChild.widget->Draw(arrangedChild.widgetGeometry, drawElementList, widgetGeometryList, this, maxLayerId + ((curChildIndex != 0) ? 1 : 0)));
         curChildIndex++;
     }
     return maxLayerId;

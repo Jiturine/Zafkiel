@@ -30,6 +30,8 @@ class VulkanBuffer : public RHIBuffer
     VulkanBuffer(const RHIBufferDesc &desc, RHICommandList &cmdList, VulkanDevice &device, const void *data = nullptr);
 
     void Write(RHICommandList &cmdList, Buffer data);
+
+    ScopedBuffer Read(uint32 offset, uint32 size);
   
     uint32 GetSize() { return buffer->size; }
   

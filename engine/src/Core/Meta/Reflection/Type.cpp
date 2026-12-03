@@ -132,7 +132,9 @@ void Enum::SetValueName(AnyRef &instance, const std::string &itemName) const
 
 Class &Class::AddProperty(const std::shared_ptr<Property> &prop)
 {
-    properties.emplace_back(prop);
+    const auto found = std::ranges::find_if(properties, [&](const auto &existing) { return existing->GetName() == prop->GetName(); });
+    if (found == properties.end()) properties.emplace_back(prop);
+    else *found = prop;
     return *this;
 }
 

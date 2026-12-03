@@ -37,6 +37,16 @@ class TaskQueue
         return task;
     }
 
+    Task TryDequeue()
+    {
+        std::unique_lock lock(mutex);
+        if (queue.empty())
+            return {};
+        Task task = MoveTemp(queue.front());
+        queue.pop();
+        return task;
+    }
+
     void EnterRecursionGuard()
     {
         int32 oldValue = ++recursionGuard;
@@ -105,6 +115,8 @@ class NamedThread
     void EnqueueTask(Task &&task);
 
     void ProcessThreadUntilQuit();
+
+    void ProcessPendingTasks();
 
   private:
     NamedThreadType type;

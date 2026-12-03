@@ -1,9 +1,68 @@
 #include "Platform/Filesystem/Filesystem.h"
+#include "Core/Base/UUID.h"
 #include <cassert>
 #include <fstream>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace Zafkiel
 {
+namespace
+{
+Path engineAssetDirectory;
+}
+
+void FileSystem::SetEngineAssetDirectory(const Path &directory)
+{
+    engineAssetDirectory = directory;
+}
+
+Path FileSystem::ResolveEngineAssetPath(const Path &path)
+{
+    if (!engineAssetDirectory.empty() && !path.empty() && !path.is_absolute() && *path.begin() == "assets")
+        return engineAssetDirectory / path.lexically_relative("assets");
+    return path;
+}
+
+bool FileSystem::SaveTextAtomic(const Path &filePath, const std::string &text)
+{
+    if (filePath.empty()) return false;
+    std::error_code error;
+    const auto parent = filePath.parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, error);
+    if (error)
+    {
+        Log::Error("Cannot create save directory '{}': {}", parent.string(), error.message());
+        return false;
+    }
+    const Path temporary = filePath.string() + ".tmp-" + std::to_string(static_cast<uint64>(UUID{}));
+    {
+        std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+        if (stream)
+        {
+            stream.write(text.data(), text.size());
+            stream.flush();
+            stream.close();
+        }
+        if (!stream)
+        {
+            Log::Error("Failed to write save file: {}", filePath.string());
+            std::filesystem::remove(temporary, error);
+            return false;
+        }
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(temporary.c_str(), filePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        error = std::error_code(GetLastError(), std::system_category());
+#else
+    std::filesystem::rename(temporary, filePath, error);
+#endif
+    if (!error) return true;
+    Log::Error("Cannot replace save file '{}': {}", filePath.string(), error.message());
+    std::filesystem::remove(temporary, error);
+    return false;
+}
 
 ScopedBuffer FileSystem::ReadBytes(const Path &filePath)
 {

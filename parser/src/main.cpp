@@ -36,11 +36,11 @@ struct ParseConfig
     std::string module_name;
 };
 
-void ParseModule(const ParseConfig &config, const std::vector<const char *> &extraArgs);
+bool ParseModule(const ParseConfig &config, const std::vector<const char *> &extraArgs);
 
 int main(int argc, char **argv)
 {
-    if (argc < 5)
+    if (argc < 6)
     {
         std::cout << "Usage: " << argv[0] << "<module_name> <input_files> <output_dir> <root_dir> <reflection_macro_file>" << std::endl;
         return 1;
@@ -71,23 +71,23 @@ int main(int argc, char **argv)
 
     // 设置额外参数
     std::vector<const char *> extraArgs = {
-        "-std=c++20", "-xc++",
+        "-std=c++23", "-xc++",
         "-ferror-limit=0", "-Wno-everything",
         "-D__REFLECTION_ENABLE__",                // 定义反射宏
-        "-include", reflection_macro_str.c_str(), // 添加反射宏文件路径
     };
+    for (int i = 6; i < argc; ++i) extraArgs.push_back(argv[i]);
+    extraArgs.push_back("-include");
+    extraArgs.push_back(reflection_macro_str.c_str());
     ParseConfig config;
     config.input_files = input_file_list;
     config.output_dir = output_dir;
     config.root_dir = root_dir;
     config.module_name = module_name;
 
-    ParseModule(config, extraArgs);
-
-    return 0;
+    return ParseModule(config, extraArgs) ? 0 : 1;
 }
 
-void ParseModule(const ParseConfig &config, const std::vector<const char *> &extraArgs)
+bool ParseModule(const ParseConfig &config, const std::vector<const char *> &extraArgs)
 {
     if (!fs::exists(config.output_dir))
     {
@@ -110,6 +110,7 @@ void ParseModule(const ParseConfig &config, const std::vector<const char *> &ext
         try
         {
             Node *root = parser.ParseFile(file);
+            if (!root) return false;
             if (root->children.empty())
             {
                 delete root;
@@ -136,6 +137,7 @@ void ParseModule(const ParseConfig &config, const std::vector<const char *> &ext
         catch (const std::exception &e)
         {
             std::cout << "Failed to Parse File: " << file << " - " << e.what() << std::endl;
+            return false;
         }
     }
 
@@ -143,4 +145,5 @@ void ParseModule(const ParseConfig &config, const std::vector<const char *> &ext
     const auto &impl_code = MustacheManager::Instance().RenderImplFile(impl_format);
     SaveFile(output_header_file, header_code);
     SaveFile(output_impl_file, impl_code);
+    return true;
 }

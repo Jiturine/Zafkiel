@@ -1,6 +1,7 @@
 #pragma once
 
 #include <spdlog/spdlog.h>
+#include <cstdlib>
 
 namespace Zafkiel
 {
@@ -54,6 +55,15 @@ class Log
     static void Error(fmt::format_string<Args...> format, Args &&...args)
     {
         GetCoreLogger()->error(format, std::forward<Args>(args)...);
+    }
+    // Broken engine invariants cannot safely return a fabricated resource.
+    // Unlike exceptions, fatal errors do not unwind or cross thread boundaries.
+    template <typename... Args>
+    [[noreturn]] static void Fatal(fmt::format_string<Args...> format, Args &&...args)
+    {
+        Error("Fatal engine error: {}", fmt::format(format, std::forward<Args>(args)...));
+        GetCoreLogger()->flush();
+        std::abort();
     }
     template <typename... Args>
     static void ClientError(fmt::format_string<Args...> format, Args &&...args)

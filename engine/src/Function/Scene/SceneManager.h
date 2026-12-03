@@ -12,6 +12,7 @@ class SceneManager
     virtual Scene &GetActiveScene() const = 0;
   
     static SceneManager &Instance() { return *instancePtr; }
+    static bool IsInitialized() { return instancePtr != nullptr; }
 
   protected:
     inline static SceneManager *instancePtr = nullptr;

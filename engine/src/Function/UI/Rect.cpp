@@ -9,7 +9,7 @@ uint32 Rect::GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementL
 {
     drawElementList.AddQuad(layerId, allocatedGeometry.position, allocatedGeometry.position + allocatedGeometry.size, color);
 
-    widgetGeometryList.AddWidgetGeometry(this, allocatedGeometry, layerId);
+    widgetGeometryList.AddWidgetGeometry(this, allocatedGeometry, drawElementList.GetCurrentClipState().rect, layerId);
 
     return layerId;
 }

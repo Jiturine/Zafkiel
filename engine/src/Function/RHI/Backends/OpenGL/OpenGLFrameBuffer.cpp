@@ -8,32 +8,71 @@ namespace Zafkiel
 
 OpenGLRenderTargetInfo::OpenGLRenderTargetInfo(const RHIRenderPassInfo &renderPassInfo)
 {
+    const size_t totalAttachments = renderPassInfo.colorAttachments.size() +
+                                    (renderPassInfo.depthStencilAttachment ? 1 : 0);
+    if (totalAttachments == 0) Log::Fatal("An OpenGL render pass requires at least one attachment");
+    if (totalAttachments > MaxRenderTargets)
+        Log::Fatal("OpenGL render pass attachment count exceeds MaxRenderTargets");
+
     OpenGLRenderPassHashStruct hashStruct;
 
     hashStruct.attachmentCount = renderPassInfo.colorAttachments.size()
                                + (renderPassInfo.depthStencilAttachment.has_value() ? 1 : 0);
+    attachmentCount = hashStruct.attachmentCount;
+
+    uint32 width = 0;
+    uint32 height = 0;
+    auto validate = [&](RHITexture *texture)
+    {
+        if (!texture) Log::Fatal("OpenGL render pass contains a null attachment");
+        if (width == 0)
+        {
+            width = texture->GetWidth();
+            height = texture->GetHeight();
+            sampleCount = texture->GetSampleCount();
+        }
+        else if (texture->GetWidth() != width || texture->GetHeight() != height ||
+                 texture->GetSampleCount() != sampleCount)
+        {
+            Log::Fatal("All OpenGL render pass attachments must have identical dimensions and sample counts");
+        }
+    };
     
     for (uint32 i = 0; i < renderPassInfo.colorAttachments.size(); i++)
     {
+        validate(renderPassInfo.colorAttachments[i].texture);
+        if (!EnumHasAnyFlags(renderPassInfo.colorAttachments[i].texture->GetDesc().usages,
+                             ImageUsageFlags::ColorAttachment))
+            Log::Fatal("OpenGL color attachment texture lacks ColorAttachment usage");
+        if (renderPassInfo.colorAttachments[i].texture->GetFormat() == ImageFormat::DEPTH24STENCIL8 ||
+            renderPassInfo.colorAttachments[i].texture->GetFormat() == ImageFormat::DEPTH32F)
+            Log::Fatal("OpenGL color attachment uses a depth format");
         colorAttachmentFormats.push_back(renderPassInfo.colorAttachments[i].texture->GetFormat());
 
         hashStruct.formats[i] = colorAttachmentFormats[i];
     }
     if (renderPassInfo.depthStencilAttachment.has_value())
     {
+        validate(renderPassInfo.depthStencilAttachment->texture);
+        if (!EnumHasAnyFlags(renderPassInfo.depthStencilAttachment->texture->GetDesc().usages,
+                             ImageUsageFlags::DepthAttachment))
+            Log::Fatal("OpenGL depth attachment texture lacks DepthAttachment usage");
+        if (renderPassInfo.depthStencilAttachment->texture->GetFormat() != ImageFormat::DEPTH24STENCIL8 &&
+            renderPassInfo.depthStencilAttachment->texture->GetFormat() != ImageFormat::DEPTH32F)
+            Log::Fatal("OpenGL depth attachment uses a color format");
         depthStencilAttachmentFormat = renderPassInfo.depthStencilAttachment->texture->GetFormat();
         
         uint32 index = renderPassInfo.colorAttachments.size();
         hashStruct.formats[index] = renderPassInfo.depthStencilAttachment.value().texture->GetFormat();
     }
 
-    hash = Crc::MemCrc32(hashStruct);
+    hashStruct.sampleCount = sampleCount;
+    key = hashStruct;
 }
 
 OpenGLFrameBuffer::OpenGLFrameBuffer(const RHIRenderPassInfo &renderPassInfo)
 {
     glCreateFramebuffers(1, &handle);
-    glBindFramebuffer(GL_FRAMEBUFFER, handle);
 
     if (!renderPassInfo.colorAttachments.empty())
     {
@@ -47,8 +86,7 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(const RHIRenderPassInfo &renderPassInfo)
     }
     else
     {
-        Log::Error("FrameBuffer has no attachments!");
-        return;
+        Log::Fatal("OpenGL framebuffer has no attachments");
     }
 
     uint32 colorAttachmentIndex = 0;
@@ -56,10 +94,10 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(const RHIRenderPassInfo &renderPassInfo)
 
     for (auto &colotAttachmentInfo : renderPassInfo.colorAttachments)
     {
-        auto colorAttachment = static_cast<OpenGLTexture *>(colotAttachmentInfo.texture);
+        auto colorAttachment = static_cast<OpenGLTextureBase *>(colotAttachmentInfo.texture);
         colorAttachments.push_back(colorAttachment);
 
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + colorAttachmentIndex, GL_TEXTURE_2D, colorAttachment->GetHandle(), 0);
+        glNamedFramebufferTexture(handle, GL_COLOR_ATTACHMENT0 + colorAttachmentIndex, colorAttachment->GetHandle(), 0);
 
         drawBuffers.push_back(GL_COLOR_ATTACHMENT0 + colorAttachmentIndex);
 
@@ -68,7 +106,7 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(const RHIRenderPassInfo &renderPassInfo)
     }
     if (renderPassInfo.depthStencilAttachment.has_value())
     {
-        auto depthStencilAttachment = static_cast<OpenGLTexture *>(renderPassInfo.depthStencilAttachment.value().texture);
+        auto depthStencilAttachment = static_cast<OpenGLTextureBase *>(renderPassInfo.depthStencilAttachment.value().texture);
 
         this->depthStencilAttachment = depthStencilAttachment;
 
@@ -81,25 +119,23 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(const RHIRenderPassInfo &renderPassInfo)
             case ImageFormat::DEPTH24STENCIL8:
                 attachmentType = GL_DEPTH_STENCIL_ATTACHMENT;
                 break;
-            default:
-                attachmentType = GL_DEPTH_STENCIL_ATTACHMENT;
-                Log::Warn("Unknown depth format, defaulting to GL_DEPTH_STENCIL_ATTACHMENT");
-                break;
+            default: Log::Fatal("OpenGL depth attachment has an invalid format");
         }
 
-        glFramebufferTexture2D(GL_FRAMEBUFFER, attachmentType, GL_TEXTURE_2D, depthStencilAttachment->GetHandle(), 0);
+        glNamedFramebufferTexture(handle, attachmentType, depthStencilAttachment->GetHandle(), 0);
     }
 
     if (!drawBuffers.empty())
     {
-        glDrawBuffers(drawBuffers.size(), drawBuffers.data());
+        glNamedFramebufferDrawBuffers(handle, drawBuffers.size(), drawBuffers.data());
     }
     else
     {
-        glDrawBuffer(GL_NONE);
+        glNamedFramebufferDrawBuffer(handle, GL_NONE);
+        glNamedFramebufferReadBuffer(handle, GL_NONE);
     }
 
-    auto status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    auto status = glCheckNamedFramebufferStatus(handle, GL_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE)
     {
         const char* errorDesc = nullptr;
@@ -115,16 +151,17 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(const RHIRenderPassInfo &renderPassInfo)
             case GL_FRAMEBUFFER_INCOMPLETE_LAYER_TARGETS: errorDesc = "GL_FRAMEBUFFER_INCOMPLETE_LAYER_TARGETS"; break;
             default: errorDesc = "Unknown framebuffer error"; break;
         }
-        Log::Error("Framebuffer is incomplete: {} ({}x{}, color attachments: {}, has depth: {})",
-                   errorDesc, width, height, colorAttachments.size(), depthStencilAttachment.has_value());
+        glDeleteFramebuffers(1, &handle);
+        handle = 0;
+        Log::Fatal("{}", std::format(
+            "OpenGL framebuffer is incomplete: {} ({}x{}, color attachments: {}, has depth: {})",
+            errorDesc, width, height, colorAttachments.size(), depthStencilAttachment.has_value()));
     }
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 OpenGLFrameBuffer::~OpenGLFrameBuffer()
 {
-    glDeleteFramebuffers(1, &handle);
+    if (handle != 0) glDeleteFramebuffers(1, &handle);
 }
 
 bool OpenGLFrameBuffer::Matches(const RHIRenderPassInfo &renderPassInfo)
@@ -136,7 +173,7 @@ bool OpenGLFrameBuffer::Matches(const RHIRenderPassInfo &renderPassInfo)
 
     for (auto [index, colorAttachmentInfo] : std::views::enumerate(renderPassInfo.colorAttachments))
     {
-        auto glTexture = static_cast<OpenGLTexture *>(colorAttachmentInfo.texture);
+        auto glTexture = static_cast<OpenGLTextureBase *>(colorAttachmentInfo.texture);
 
         if (glTexture != colorAttachments[index])
         {
@@ -146,17 +183,23 @@ bool OpenGLFrameBuffer::Matches(const RHIRenderPassInfo &renderPassInfo)
 
     if (renderPassInfo.depthStencilAttachment.has_value())
     {
-        auto glTexture = static_cast<OpenGLTexture *>(renderPassInfo.depthStencilAttachment.value().texture);
-        if (glTexture != depthStencilAttachment)
+        auto glTexture = static_cast<OpenGLTextureBase *>(renderPassInfo.depthStencilAttachment.value().texture);
+        if (!depthStencilAttachment || glTexture != depthStencilAttachment.value())
         {
             return false;
         }
     }
+    else if (depthStencilAttachment.has_value()) return false;
 
     return true;
 }
 
-bool OpenGLFrameBuffer::ContainTexture(OpenGLTexture *texture) const
+bool OpenGLFrameBuffer::IsValid() const
+{
+    return handle != 0 && glCheckNamedFramebufferStatus(handle, GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+bool OpenGLFrameBuffer::ContainTexture(OpenGLTextureBase *texture) const
 {
     for (auto &colorAttachment : colorAttachments)
     {
@@ -171,7 +214,7 @@ bool OpenGLFrameBuffer::ContainTexture(OpenGLTexture *texture) const
 
 OpenGLFrameBuffer *OpenGLFrameBufferManager::GetOrCreateFramebuffer(const OpenGLRenderTargetInfo &renderTargetInfo, const RHIRenderPassInfo &renderPassInfo)
 {
-    auto frameBufferHash = renderTargetInfo.hash;
+    const auto &frameBufferHash = renderTargetInfo.key;
 
     auto FindFrameBufferInList = [&](FrameBufferList &list)
     {
@@ -210,7 +253,7 @@ OpenGLFrameBuffer *OpenGLFrameBufferManager::GetOrCreateFramebuffer(const OpenGL
     return frameBufferList->back().get();
 }
 
-void OpenGLFrameBufferManager::OnDestroyTexture(OpenGLTexture *texture)
+void OpenGLFrameBufferManager::OnDestroyTexture(OpenGLTextureBase *texture)
 {
     for (auto &[hash, frameBufferList] : frameBuffers)
     {

@@ -1,5 +1,5 @@
 #pragma once
-#include "editor/Resource/EditorAsset.h"
+#include "Resource/FileAssetMetadata.h"
 
 namespace Zafkiel 
 {
@@ -7,10 +7,10 @@ namespace Zafkiel
 class SceneImporter
 {
   public:
-    Ref<EditorAssetMetadata> Import(const Path &assetPath)
+    Ref<FileAssetMetadata> Import(const Path &assetPath)
     {
         AssetHandle handle;
-        auto metadata = CreateRef<EditorAssetMetadata>(handle, AssetType::Scene, assetPath);
+        auto metadata = CreateRef<FileAssetMetadata>(handle, AssetType::Scene, assetPath);
         return metadata; 
     }
 };

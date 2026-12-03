@@ -14,14 +14,14 @@ class VulkanViewport : public RHIViewport
 
     VulkanSwapchain *GetSwapchain() { return swapchain.get(); }
 
+    virtual ImageFormat GetFormat() const override { return swapchain->GetFormat(); }
+
     virtual RHITexture *GetBackendTexture() override { return swapchain->GetCurrentAvailableTexture(); }
 
     virtual void Resize(uint32 width, uint32 height) override;
 
   private:
     Scope<VulkanSwapchain> swapchain;
-
-    vk::raii::SurfaceKHR surface;
 };
 
 }

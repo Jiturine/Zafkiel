@@ -31,6 +31,11 @@ void TaskGraph::EnqueueTask(NamedThreadType type, Task &&task)
     namedThreads[threadIndex]->EnqueueTask(MoveTemp(task));
 }
 
+void TaskGraph::ProcessGameThreadTasks()
+{
+    namedThreads[static_cast<int>(NamedThreadType::GameThread)]->ProcessPendingTasks();
+}
+
 void TaskGraph::StartNamedThread(NamedThreadType type)
 {
     int threadIndex = static_cast<int>(type);

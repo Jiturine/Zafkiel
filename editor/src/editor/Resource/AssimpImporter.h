@@ -52,7 +52,8 @@ class AssimpTexture
 {
   public:
     AssimpTexture() = default;
-    AssimpTexture(const std::string &path, const aiScene *scene) : path(path), scene(scene) {}
+    AssimpTexture(const std::string &path, const aiScene *scene, uint32 uvIndex = 0)
+        : path(path), scene(scene), uvIndex(uvIndex) {}
     Path GetPath() const
     {
         std::string texPathName = path.c_str();
@@ -62,15 +63,7 @@ class AssimpTexture
 
     bool IsEmbedded() const
     {
-        const aiTexture* tex = scene->GetEmbeddedTexture(path.c_str());
-        if (tex) 
-            return true;
-        else 
-            return false;
-        if (!path.empty() && path.c_str()[0] == '*')
-            return true;
-        else
-            return false;
+        return scene && scene->GetEmbeddedTexture(path.c_str());
     }
 
     bool IsCompressed() const
@@ -105,9 +98,12 @@ class AssimpTexture
             return texture->mWidth * texture->mHeight * 4;
     }
 
+    uint32 GetUVIndex() const { return uvIndex; }
+
   private:
     std::string path;
     const aiScene *scene;
+    uint32 uvIndex = 0;
 };
 
 class AssimpMaterial
@@ -127,15 +123,32 @@ class AssimpMaterial
     bool GetTexture(aiTextureType textureType, AssimpTexture &output) const
     {
         aiString path;
-        if (material->GetTexture(textureType, 0, &path) == AI_SUCCESS)
+        unsigned int uvIndex = 0;
+        if (material->GetTexture(textureType, 0, &path, nullptr, &uvIndex) == AI_SUCCESS)
         {
-            output = AssimpTexture(path.C_Str(), scene);
+            output = AssimpTexture(path.C_Str(), scene, uvIndex);
             return true;
         }
         else
             return false;
     }
     std::string GetName() const { return material->GetName().C_Str(); }
+    bool GetVec4(const char *key, unsigned int type, unsigned int index, vec4 &output) const
+    {
+        aiColor4D color;
+        if (material->Get(key, type, index, color) != AI_SUCCESS) return false;
+        output = vec4(color.r, color.g, color.b, color.a);
+        return true;
+    }
+    bool GetFloat(const char *key, unsigned int type, unsigned int index, float &output) const
+    { return material->Get(key, type, index, output) == AI_SUCCESS; }
+    bool GetString(const char *key, unsigned int type, unsigned int index, std::string &output) const
+    {
+        aiString value;
+        if (material->Get(key, type, index, value) != AI_SUCCESS) return false;
+        output = value.C_Str();
+        return true;
+    }
 
   private:
     aiMaterial *material;
@@ -147,12 +160,26 @@ class AssimpImporter
   public:
     AssimpImporter(const Path &filePath)
     {
-        scene = importer.ReadFile(filePath, aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace);
+        // Assimp normalizes several formats (including glTF) to a bottom-left UV
+        // convention. Zafkiel keeps source images unflipped and uses top-left UVs
+        // on every RHI backend, so normalize once at the importer boundary.
+        constexpr unsigned int flags =
+            aiProcess_Triangulate |
+            aiProcess_GenSmoothNormals |
+            aiProcess_CalcTangentSpace |
+            aiProcess_FlipUVs |
+            aiProcess_JoinIdenticalVertices |
+            aiProcess_ImproveCacheLocality |
+            aiProcess_SortByPType |
+            aiProcess_ValidateDataStructure;
+        scene = importer.ReadFile(filePath.string(), flags);
         if (!scene || scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !scene->mRootNode)
         {
-            Log::Error("Failed to load Model: {}", importer.GetErrorString());
+            Log::Error("Failed to load model '{}': {}", filePath.string(), importer.GetErrorString());
+            scene = nullptr;
         }
     }
+    bool IsValid() const { return scene != nullptr; }
     AssimpNode GetRootNode() const { return {scene->mRootNode, scene}; }
 
     std::vector<std::pair<uint32, AssimpMaterial>> GetMaterials()

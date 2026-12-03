@@ -21,13 +21,12 @@ uint32 GetSizeOfShaderFundamentalType(ShaderFundamentalType type)
     case UInt2: return sizeof(uint32) * 2;
     case UInt3: return sizeof(uint32) * 3;
     case UInt4: return sizeof(uint32) * 4;
-    case Bool: return sizeof(bool);
-    default:
-        Log::Error("Can't determine exact size!");
-        return 0;
+    case Bool: return sizeof(uint32);
+    case Mat3: return sizeof(float) * 9;
+    case Mat4: return sizeof(float) * 16;
+    default: { Log::Error("Cannot determine the size of an invalid shader fundamental type"); return 0; }
     }
 }
 
-  
+
 }
-  

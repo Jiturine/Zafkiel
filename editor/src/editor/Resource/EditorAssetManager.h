@@ -1,27 +1,22 @@
 #pragma once
 
-#include "assimp/scene.h"
-#include "editor/Resource/AssimpImporter.h"
-#include "editor/Resource/AssimpImporter.h"
-#include "editor/Resource/EditorAsset.h"
-#include "Function/Render/Model.h"
-#include "Resource/AssetManager.h"
-#include "Platform/Filesystem/Filesystem.h"
-#include "Core/Meta/Serializer/CustomSerialize.h"
+#include "Resource/FileAssetManager.h"
 #include "Resource/MaterialAsset.h"
-#include "Resource/ModelAsset.h"
-#include "Resource/SceneAsset.h"
-#include "Resource/Texture2DAsset.h"
-#include "editor/Resource/AssetLoaders/AssetLoader.h"
 
 namespace Zafkiel
 {
 
-class EditorAssetManager final : public AssetManager
+// 目录扫描、缓存和读取复用 Engine；这里只增加资源导入能力。
+class EditorAssetManager final : public FileAssetManager
 {
   public:
     static void Init()
     {
+        if (AssetManager::instancePtr)
+        {
+            Log::Error("An asset manager is already initialized");
+            return;
+        }
         instance = new EditorAssetManager;
         AssetManager::instancePtr = instance;
     }
@@ -29,47 +24,30 @@ class EditorAssetManager final : public AssetManager
     {
         delete instance;
         instance = nullptr;
-        AssetManager::instancePtr = nullptr;
+    }
+    static EditorAssetManager &Instance() { return *instance; }
+
+    // 候选项目先离线建立索引，提交切换时才安装到全局接口。
+    static void Install(Scope<EditorAssetManager> prepared)
+    {
+        assert(!AssetManager::instancePtr && !instance);
+        instance = prepared.release();
+        AssetManager::instancePtr = instance;
     }
 
-    virtual Ref<Asset> GetAsset(AssetHandle handle) override;
-    virtual Ref<AssetMetadata> GetAssetMetadata(AssetHandle handle) override;
-    virtual bool IsAssetValid(AssetHandle handle) const override;
-    virtual bool IsAssetLoaded(AssetHandle handle) const override;
-    virtual Ref<Asset> LoadAsset(AssetHandle handle) override;
-
-    void SetAssetDirectory(const Path &path);
-    Path GetAssetDirectory();
-    AssetHandle GetRegisterdAsset(const Path &assetPath) const;
-    void RegisterAssets();
-    void RegisterAsset(const Path &metadataPath);
-    bool IsFileRegisterd(const Path &path) const;
-    
+    AssetHandle GetOrCreateAssetHandle(const Path &assetPath) const;
     AssetHandle ImportAsset(const Path &assetPath);
     AssetHandle ImportMaterial(const Path &path);
     AssetHandle ImportModel(const Path &path, ShaderFamily shaderFamily = ShaderFamily::BlinnPhong);
+    // 从任意来源文件转换到资产目录；外部纹理也复制进生成目录，不依赖原模型路径。
+    AssetHandle ImportModelFile(const Path &source, const Path &destination, ShaderFamily shaderFamily = ShaderFamily::PBR);
     AssetHandle ImportMesh(const Path &path);
     AssetHandle ImportFont(const Path &path);
     AssetHandle ImportTexture2D(const Path &path, ImageFormat format = ImageFormat::RGBA8);
     AssetHandle ImportScene(const Path &path);
 
-    void LoadBuiltinShader();
-
-    static EditorAssetManager &Instance() { return *instance; }
-    
-    friend class MaterialImporter;
-    friend class ModelImporter;
-    friend class ModelLoader;
-    friend class ModelSerializer;
-
   private:
     inline static EditorAssetManager *instance = nullptr;
-
-    std::unordered_map<AssetHandle, Ref<Asset>> loadedAssets;
-    std::unordered_map<AssetHandle, Ref<EditorAssetMetadata>> assetRegistry;
-    std::unordered_map<std::string, AssetHandle> registeredFiles;
-    Path assetDirectory;
-
 };
 
 }

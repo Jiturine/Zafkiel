@@ -1,7 +1,6 @@
 #pragma once
 #include "Platform/Filesystem/Filesystem.h"
 #include <shaderc/shaderc.hpp>
-#include <libshaderc_util/file_finder.h>
 
 namespace Zafkiel 
 {

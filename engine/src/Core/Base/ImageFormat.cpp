@@ -28,9 +28,7 @@ uint32 ImageFormatToBytes(ImageFormat format)
     case R32F: return 4;
     case DEPTH24STENCIL8: return 3 + 1;
     case DEPTH32F: return 4;
-    default:
-        Log::Error("Unsupported Image Format!");
-        return 0;
+    default: { Log::Error("Unsupported image format"); return 0; }
     }
 }
 
@@ -55,13 +53,11 @@ uint32 ImageFormatToChannels(ImageFormat format)
     case RGB32F: return 3;
     case RGBA16F: return 4;
     case RGBA32F: return 4;
-    case R32UI: return 4;
-    case R32F: return 4;
-    case DEPTH24STENCIL8: return 4;
-    case DEPTH32F: return 4;
-    default:
-        Log::Error("Unsupported Image Format!");
-        return 0;
+    case R32UI: return 1;
+    case R32F: return 1;
+    case DEPTH24STENCIL8: return 2;
+    case DEPTH32F: return 1;
+    default: { Log::Error("Unsupported image format"); return 0; }
     }
 }
 

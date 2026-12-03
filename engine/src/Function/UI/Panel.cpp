@@ -11,23 +11,28 @@ vec2 Panel::GetDesiredSize() const
 
     vec2 desiredSize(0.0f, 0.0f);
 
-    for (auto [i, child] : std::views::enumerate(children))
+    uint32 validChildIndex = 0;
+    for (auto &child : children)
     {
+        if (!child.IsValid())
+            continue;
+
         auto childSize = child.widget->GetDesiredSize();
         if (layoutRule == LayoutRule::Vertical)
         {
-            if (i > 0) desiredSize.y += space.vertical;
+            if (validChildIndex > 0) desiredSize.y += space.vertical;
 
             desiredSize.y += childSize.y;
             desiredSize.x = std::max(desiredSize.x, childSize.x);
         }
         else 
         {
-            if (i > 0) desiredSize.x += space.horizontal;
+            if (validChildIndex > 0) desiredSize.x += space.horizontal;
 
             desiredSize.x += childSize.x;
             desiredSize.y = std::max(desiredSize.y, childSize.y);
         }
+        ++validChildIndex;
     }
 
     desiredSize = desiredSize + vec2(padding.left + padding.right, padding.top + padding.bottom);
@@ -45,9 +50,15 @@ void Panel::ArrangeChildren(WidgetGeometry allocatedGeometry, std::vector<Arrang
 
     float fixedSize = 0;
     float totalGrowFactor = 0;
+    uint32 validChildCount = 0;
 
     for (auto &child : children)
     {
+        if (!child.IsValid())
+            continue;
+
+        ++validChildCount;
+
         if (child.sizeRule == SizeRule::Auto)
         {
             vec2 childDesiredSize = child.widget->GetDesiredSize();
@@ -58,9 +69,9 @@ void Panel::ArrangeChildren(WidgetGeometry allocatedGeometry, std::vector<Arrang
             totalGrowFactor += child.growFactor;
         }
     }
-    if (!children.empty())
+    if (validChildCount > 0)
     {
-        fixedSize += (children.size() - 1) * axisSpace;
+        fixedSize += (validChildCount - 1) * axisSpace;
     }
 
     // 分配空间
@@ -70,6 +81,9 @@ void Panel::ArrangeChildren(WidgetGeometry allocatedGeometry, std::vector<Arrang
     arrangedChildren.clear();
     for (auto &child : children)
     {
+        if (!child.IsValid())
+            continue;
+
         vec2 childDesiredSize = child.widget->GetDesiredSize();
 
         float alongAxisSize;
@@ -79,8 +93,7 @@ void Panel::ArrangeChildren(WidgetGeometry allocatedGeometry, std::vector<Arrang
         }
         else if (child.sizeRule == SizeRule::Grow)
         {
-            // 按比例分配可用空间
-            float ratio = child.growFactor / totalGrowFactor;
+            float ratio = totalGrowFactor > 0.0f ? child.growFactor / totalGrowFactor : 0.0f;
             alongAxisSize = availavleSize * ratio;
         }
 

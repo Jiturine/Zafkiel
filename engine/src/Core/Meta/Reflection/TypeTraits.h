@@ -76,80 +76,80 @@ template <typename>
 struct fundamental_traits
 {
     static constexpr FundamentalKind kind = FundamentalKind::Unknown;
-    static constexpr std::string name = "Unknown";
+    static constexpr const char* name = "Unknown";
 };
 
 template <>
 struct fundamental_traits<bool>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Bool;
-    static constexpr std::string name = "Bool";
+    static constexpr const char* name = "Bool";
 };
 template <>
 struct fundamental_traits<char>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Char;
-    static constexpr std::string name = "Char";
+    static constexpr const char* name = "Char";
 };
 template <>
 struct fundamental_traits<int8_t>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Int8;
-    static constexpr std::string name = "Int8";
+    static constexpr const char* name = "Int8";
 };
 template <>
 struct fundamental_traits<int16_t>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Int16;
-    static constexpr std::string name = "Int16";
+    static constexpr const char* name = "Int16";
 };
 template <>
 struct fundamental_traits<int32_t>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Int32;
-    static constexpr std::string name = "Int32";
+    static constexpr const char* name = "Int32";
 };
 template <>
 struct fundamental_traits<int64_t>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Int64;
-    static constexpr std::string name = "Int64";
+    static constexpr const char* name = "Int64";
 };
 template <>
 struct fundamental_traits<uint8>
 {
     static constexpr FundamentalKind kind = FundamentalKind::UInt8;
-    static constexpr std::string name = "UInt8";
+    static constexpr const char* name = "UInt8";
 };
 template <>
 struct fundamental_traits<uint16_t>
 {
     static constexpr FundamentalKind kind = FundamentalKind::UInt16;
-    static constexpr std::string name = "UInt16";
+    static constexpr const char* name = "UInt16";
 };
 template <>
 struct fundamental_traits<uint32>
 {
     static constexpr FundamentalKind kind = FundamentalKind::UInt32;
-    static constexpr std::string name = "UInt32";
+    static constexpr const char* name = "UInt32";
 };
 template <>
 struct fundamental_traits<uint64_t>
 {
     static constexpr FundamentalKind kind = FundamentalKind::UInt64;
-    static constexpr std::string name = "UInt64";
+    static constexpr const char* name = "UInt64";
 };
 template <>
 struct fundamental_traits<float>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Float;
-    static constexpr std::string name = "Float";
+    static constexpr const char* name = "Float";
 };
 template <>
 struct fundamental_traits<double>
 {
     static constexpr FundamentalKind kind = FundamentalKind::Double;
-    static constexpr std::string name = "Double";
+    static constexpr const char* name = "Double";
 };
 
 template <typename>

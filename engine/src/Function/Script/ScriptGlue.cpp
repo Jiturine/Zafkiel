@@ -3,13 +3,14 @@
 #include "Function/Scene/Entity.h"
 #include <entt/entity/fwd.hpp>
 #include "mono/utils/mono-publib.h"
-#include "Function/Script/ScriptEngine.h"
+#include "Function/Script/MonoScript.h"
 #include <mono/metadata/loader.h>
 #include <mono/metadata/metadata.h>
 #include <mono/metadata/object.h>
 #include <mono/metadata/reflection.h>
 #include "Core/Meta/Reflection/Refl.h"
 #include "Function/Scene/SceneManager.h"
+#include "Platform/Input/Input.h"
 
 #define ADD_INTERNAL_CALL(name) mono_add_internal_call("Zafkiel.InternalCalls::" #name, (const void *)name)
 
@@ -17,6 +18,8 @@ namespace Zafkiel
 {
 
 static std::unordered_map<std::string, std::function<bool(Entity)>> entityHasComponentFuncs;
+static bool scriptInputEnabled = true;
+void ScriptGlue::SetInputEnabled(bool enabled) { scriptInputEnabled = enabled; }
 
 static std::string MonoStringToCppString(MonoString *string)
 {
@@ -91,14 +94,18 @@ static bool Entity_HasScript(uint64_t uuid, MonoReflectionType *scriptType)
 {
     MonoType *type = mono_reflection_type_get_type(scriptType);
     std::string typeName = mono_type_get_name(type);
-    return ScriptEngine::HasScriptInstance(uuid, typeName);
+    World &world = SceneManager::Instance().GetActiveScene().GetWorld();
+    return world.GetScriptSystem().HasScript(uuid, typeName);
 }
 
 static MonoObject *Entity_GetScript(uint64_t uuid, MonoReflectionType *scriptType)
 {
     MonoType *type = mono_reflection_type_get_type(scriptType);
     std::string typeName = mono_type_get_name(type);
-    return ScriptEngine::GetScriptInstance(uuid, typeName)->GetHandle();
+    World &world = SceneManager::Instance().GetActiveScene().GetWorld();
+    Ref<ScriptInstance> instance = world.GetScriptSystem().GetScript(uuid, typeName);
+    Ref<MonoScriptInstance> monoInstance = instance.As<MonoScriptInstance>();
+    return monoInstance ? monoInstance->GetHandle() : nullptr;
 }
 
 static void Entity_GetPosition(uint64_t uuid, vec3 *outPosition)
@@ -176,6 +183,13 @@ static void Transform_SetScale(uint64_t uuid, vec3 *scale)
 
 // end internal_calls
 
+static bool Input_IsKeyDown(uint32 key) { return scriptInputEnabled && Input::IsKeyDown(static_cast<KeyCode>(key)); }
+static bool Input_IsKeyPressed(uint32 key) { return scriptInputEnabled && Input::IsKeyPressed(static_cast<KeyCode>(key)); }
+static bool Input_IsKeyReleased(uint32 key) { return scriptInputEnabled && Input::IsKeyReleased(static_cast<KeyCode>(key)); }
+static bool Input_IsMouseButtonDown(uint32 button) { return scriptInputEnabled && Input::IsMouseButtonDown(static_cast<MouseButton>(button)); }
+static bool Input_IsMouseButtonPressed(uint32 button) { return scriptInputEnabled && Input::IsMouseButtonPressed(static_cast<MouseButton>(button)); }
+static bool Input_IsMouseButtonReleased(uint32 button) { return scriptInputEnabled && Input::IsMouseButtonReleased(static_cast<MouseButton>(button)); }
+
 template <typename T>
 static void RegisterComponent()
 {
@@ -192,6 +206,12 @@ void ScriptGlue::RegisterComponents()
 
 void ScriptGlue::AddInternalCalls()
 {
+    ADD_INTERNAL_CALL(Input_IsKeyDown);
+    ADD_INTERNAL_CALL(Input_IsKeyPressed);
+    ADD_INTERNAL_CALL(Input_IsKeyReleased);
+    ADD_INTERNAL_CALL(Input_IsMouseButtonDown);
+    ADD_INTERNAL_CALL(Input_IsMouseButtonPressed);
+    ADD_INTERNAL_CALL(Input_IsMouseButtonReleased);
     ADD_INTERNAL_CALL(Entity_HasComponent);
     ADD_INTERNAL_CALL(Entity_GetScript);
     ADD_INTERNAL_CALL(Entity_HasScript);

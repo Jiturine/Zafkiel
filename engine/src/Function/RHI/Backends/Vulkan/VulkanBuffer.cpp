@@ -5,6 +5,42 @@
 namespace Zafkiel 
 {
 
+namespace
+{
+RHIResourceState GetBufferReadyState(BufferUsageFlags usages)
+{
+    RHIResourceState state;
+    if (EnumHasAnyFlags(usages, BufferUsageFlags::VertexBuffer))
+    {
+        state.stages |= RHIPipelineStage::VertexInput;
+        state.access |= RHIAccessFlags::VertexAttributeRead;
+    }
+    if (EnumHasAnyFlags(usages, BufferUsageFlags::IndexBuffer))
+    {
+        state.stages |= RHIPipelineStage::VertexInput;
+        state.access |= RHIAccessFlags::IndexRead;
+    }
+    if (EnumHasAnyFlags(usages, BufferUsageFlags::UniformBuffer))
+    {
+        state.stages |= RHIPipelineStage::VertexShader | RHIPipelineStage::FragmentShader | RHIPipelineStage::ComputeShader;
+        state.access |= RHIAccessFlags::UniformRead;
+    }
+    if (EnumHasAnyFlags(usages, BufferUsageFlags::StorageBuffer))
+    {
+        state.stages |= RHIPipelineStage::VertexShader | RHIPipelineStage::FragmentShader | RHIPipelineStage::ComputeShader;
+        state.access |= RHIAccessFlags::ShaderRead | RHIAccessFlags::ShaderWrite;
+    }
+    if (EnumHasAnyFlags(usages, BufferUsageFlags::IndirectBuffer))
+    {
+        state.stages |= RHIPipelineStage::DrawIndirect;
+        state.access |= RHIAccessFlags::IndirectCommandRead;
+    }
+    if (state.stages == RHIPipelineStage::None)
+        state.stages = RHIPipelineStage::AllCommands;
+    return state;
+}
+}
+
 InternalVulkanBuffer::InternalVulkanBuffer(const InternalVulkanBufferDesc& desc, VulkanDevice &device)
     : buffer(nullptr), memory(nullptr), size(desc.size)
 {
@@ -22,14 +58,19 @@ InternalVulkanBuffer::InternalVulkanBuffer(const InternalVulkanBufferDesc& desc,
     uint32 memoryTypeIndex = 0;
 
     auto properties = device.GetPhysicalHandle().getMemoryProperties();
+    bool foundMemoryType = false;
     for (size_t i = 0; i < properties.memoryTypeCount; i++)
     {
-        if ((1 << i) & requirements.memoryTypeBits && properties.memoryTypes[i].propertyFlags & desc.property)
+        const vk::MemoryPropertyFlags available = properties.memoryTypes[i].propertyFlags;
+        if (((1u << i) & requirements.memoryTypeBits) && (available & desc.property) == desc.property)
         {
             memoryTypeIndex = i;
+            foundMemoryType = true;
             break;
         }
     }
+    if (!foundMemoryType)
+        Log::Fatal("No Vulkan memory type satisfies all requested buffer properties");
     
     // 分配内存
     vk::MemoryAllocateInfo allocInfo;
@@ -57,6 +98,14 @@ VulkanBuffer::VulkanBuffer(const RHIBufferDesc &desc, RHICommandList &cmdList, V
     {
         vkBufferUsage |= vk::BufferUsageFlagBits::eUniformBuffer;
     }
+    if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::StorageBuffer))
+        vkBufferUsage |= vk::BufferUsageFlagBits::eStorageBuffer;
+    if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::IndirectBuffer))
+        vkBufferUsage |= vk::BufferUsageFlagBits::eIndirectBuffer;
+    if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::CopySource))
+        vkBufferUsage |= vk::BufferUsageFlagBits::eTransferSrc;
+    if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::CopyDestination))
+        vkBufferUsage |= vk::BufferUsageFlagBits::eTransferDst;
     if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::CPUAccessible))
     {
         vkBufferUsage |= vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst;
@@ -71,11 +120,9 @@ VulkanBuffer::VulkanBuffer(const RHIBufferDesc &desc, RHICommandList &cmdList, V
     else if (EnumHasAnyFlags(desc.usages, BufferUsageFlags::Static))
     {
         vkMemoryProperty |= vk::MemoryPropertyFlagBits::eDeviceLocal;
+        vkBufferUsage |= vk::BufferUsageFlagBits::eTransferDst;
     }
-    else 
-    {
-        Log::Error("Unknown buffer memory property!");
-    }
+    else Log::Fatal("Vulkan buffer must be Static or Dynamic");
 
     InternalVulkanBufferDesc deviceBufferDesc
     {
@@ -112,15 +159,15 @@ void VulkanBuffer::Write(RHICommandList &cmdList, Buffer data)
         auto gfxContext = static_cast<VulkanGraphicsContext *>(cmdList.GetGraphicsContext());
         auto cmdBuf = gfxContext->GetCommandBuffer();
 
-        vk::MemoryBarrier barrierBefore;
-        barrierBefore.setSrcAccessMask(vk::AccessFlagBits::eMemoryWrite);
-        barrierBefore.setDstAccessMask(vk::AccessFlagBits::eMemoryRead);
-
-        cmdBuf->GetHandle().pipelineBarrier(
-            vk::PipelineStageFlagBits::eBottomOfPipe,
-            vk::PipelineStageFlagBits::eTransfer,
-            {}, barrierBefore, {}, {}
-        );
+        const RHIResourceState transferWriteState{
+            RHIPipelineStage::Transfer,
+            RHIAccessFlags::TransferWrite
+        };
+        gfxContext->ResourceBarrier({}, {RHIBufferBarrier{
+            this,
+            {RHIPipelineStage::TopOfPipeline, RHIAccessFlags::None},
+            transferWriteState
+        }});
 
         vk::BufferCopy region;
         region.setSize(data.Size<uint8>())
@@ -128,15 +175,11 @@ void VulkanBuffer::Write(RHICommandList &cmdList, Buffer data)
             .setDstOffset(0);
         cmdBuf->GetHandle().copyBuffer(stagingBuffer->buffer, buffer->buffer, region);
 
-        vk::MemoryBarrier barrierAfter;
-        barrierAfter.setSrcAccessMask(vk::AccessFlagBits::eMemoryWrite);
-        barrierAfter.setDstAccessMask(vk::AccessFlagBits::eHostRead);
-
-        cmdBuf->GetHandle().pipelineBarrier(
-            vk::PipelineStageFlagBits::eTransfer,
-            vk::PipelineStageFlagBits::eHost,
-            {}, barrierAfter, {}, {}
-        );
+        gfxContext->ResourceBarrier({}, {RHIBufferBarrier{
+            this,
+            transferWriteState,
+            GetBufferReadyState(desc.usages)
+        }});
 
         // stagingBuffer在这里析构，但命令已经提交到GPU
         // SubmitAndWaitIdle会等待GPU完成执行
@@ -148,11 +191,20 @@ void VulkanBuffer::Write(RHICommandList &cmdList, Buffer data)
         memcpy(ptr, data.Data<uint8>(), data.Size<uint8>());
         buffer->memory.unmapMemory();
     }
-    else
-    {
-        Log::Error("Unknown Buffer Usage!");
-    }
+    else Log::Error("Vulkan buffer has no writable memory strategy");
 }
 
+ScopedBuffer VulkanBuffer::Read(uint32 offset, uint32 size)
+{
+    if (!EnumHasAnyFlags(desc.usages, BufferUsageFlags::CPUAccessible) ||
+        !EnumHasAnyFlags(desc.usages, BufferUsageFlags::Dynamic))
+        Log::Fatal("Vulkan buffer read requires host-visible dynamic memory");
+
+    ScopedBuffer result(size);
+    const void *mapped = buffer->memory.mapMemory(offset, size);
+    memcpy(result.Data<uint8>(), mapped, size);
+    buffer->memory.unmapMemory();
+    return result;
+}
 
 }

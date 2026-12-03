@@ -10,6 +10,15 @@ enum class ResourceTypeCategory
     Unknown,
     UniformBlock,
     SampledImage,
+    StorageBuffer,
+    StorageImage,
+};
+
+enum class ResourceAccess
+{
+    ReadOnly,
+    WriteOnly,
+    ReadWrite,
 };
 
 enum class DataTypeCategory
@@ -30,6 +39,7 @@ enum class LayoutRule
 enum class SamplerType
 {
     Texture2D,
+    TextureCube,
 };
 
 class DataType
@@ -112,21 +122,21 @@ inline static std::unordered_map<FundamentalKind, Fundamental> fundamentalTypeDi
     {FundamentalKind::Int3, {"Int3", FundamentalKind::Int3}},
     {FundamentalKind::Int4, {"Int4", FundamentalKind::Int4}},
     {FundamentalKind::UInt, {"UInt", FundamentalKind::UInt}},
-    {FundamentalKind::UInt2, {"UInt", FundamentalKind::UInt2}},
-    {FundamentalKind::UInt3, {"UInt", FundamentalKind::UInt3}},
-    {FundamentalKind::UInt4, {"UInt", FundamentalKind::UInt4}},
-    {FundamentalKind::Bool, {"UInt", FundamentalKind::Bool}},
+    {FundamentalKind::UInt2, {"UInt2", FundamentalKind::UInt2}},
+    {FundamentalKind::UInt3, {"UInt3", FundamentalKind::UInt3}},
+    {FundamentalKind::UInt4, {"UInt4", FundamentalKind::UInt4}},
+    {FundamentalKind::Bool, {"Bool", FundamentalKind::Bool}},
 };
 
-inline const Fundamental *GetFundamentalType(FundamentalKind kind) { return &fundamentalTypeDict[kind]; }
+inline const Fundamental *GetFundamentalType(FundamentalKind kind) { return &fundamentalTypeDict.at(kind); }
 
 class Array final : public DataType
 {
   public:
     Array(const std::string &name, const DataType *type)
-        : DataType(name, DataTypeCategory::Array) {}
+        : DataType(name, DataTypeCategory::Array), elemType(type) {}
 
-    const DataType *GetElemType() { return elemType; }
+    const DataType *GetElemType() const { return elemType; }
     
   private:
     const DataType *elemType;
@@ -175,22 +185,45 @@ class SampledImage final : public ResourceType
     SamplerType samplerType;
 };
 
+class StorageBuffer final : public ResourceType
+{
+  public:
+    explicit StorageBuffer(ResourceAccess access)
+        : ResourceType("StorageBuffer", ResourceTypeCategory::StorageBuffer), access(access) {}
+    ResourceAccess GetAccess() const { return access; }
+
+  private:
+    ResourceAccess access;
+};
+
+class StorageImage final : public ResourceType
+{
+  public:
+    explicit StorageImage(ResourceAccess access)
+        : ResourceType("StorageImage2D", ResourceTypeCategory::StorageImage), access(access) {}
+    ResourceAccess GetAccess() const { return access; }
+
+  private:
+    ResourceAccess access;
+};
+
 inline static std::unordered_map<SamplerType, SampledImage> sampledImageDict
 {
-    {SamplerType::Texture2D, {"Texture2D", SamplerType::Texture2D}}
+    {SamplerType::Texture2D, {"Texture2D", SamplerType::Texture2D}},
+    {SamplerType::TextureCube, {"TextureCube", SamplerType::TextureCube}}
 };
 inline static const SampledImage *GetSampledImageType(SamplerType type) { return &sampledImageDict[type]; }
 
 struct UniformFieldLayout 
 {
-    uint32 offset;
-    uint32 size;
+    uint32 offset = 0;
+    uint32 size = 0;
 
     uint32 elemStride = 0; // 仅 Array 使用 
     uint32 arraySize = 1;
     bool isArray = false;
 
-    uint32 matrixStride = 0; // Matrix
+    uint32 matrixStride = 0; // 矩阵行/列向量之间的字节步长
 
     std::vector<UniformFieldLayout> children;
 };
@@ -238,4 +271,3 @@ using ShaderFundamentalType = ShaderReflection::FundamentalKind;
 uint32 GetSizeOfShaderFundamentalType(ShaderFundamentalType type);
 
 }
-  

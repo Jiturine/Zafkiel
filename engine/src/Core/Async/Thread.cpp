@@ -60,6 +60,12 @@ void NamedThread::ProcessThreadUntilQuit()
     queue.LeaveRecursionGuard();
 }
 
+void NamedThread::ProcessPendingTasks()
+{
+    while (Task task = queue.TryDequeue())
+        task();
+}
+
 void NamedThread::EnqueueTask(Task &&task)
 {
     queue.Enqueue(MoveTemp(task));

@@ -6,7 +6,6 @@ namespace Zafkiel
 {
 
 VulkanViewport::VulkanViewport(PlatformWindow *window, vk::raii::Instance &instance, VulkanDevice &device)
-    : surface(nullptr)
 {
     swapchain = CreateScope<VulkanSwapchain>(window, instance, device, window->GetWidth(), window->GetHeight());
 }

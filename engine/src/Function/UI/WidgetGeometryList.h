@@ -12,11 +12,13 @@ class WidgetGeometryList
         Ref<Widget> widget;
 
         WidgetGeometry widgetGeometry;
+
+        ClipRect clipRect;
         
         uint32 layerId;
     };
 
-    void AddWidgetGeometry(Widget *widget, WidgetGeometry widgetGeometry, uint32 layerId)
+    void AddWidgetGeometry(Widget *widget, WidgetGeometry widgetGeometry, ClipRect clipRect, uint32 layerId)
     {
         Ref<Widget> ancestor = widget->GetPaintParent();
         while (ancestor)
@@ -25,7 +27,7 @@ class WidgetGeometryList
                 return;
             ancestor = ancestor->GetPaintParent();
         }
-        elements.emplace_back(widget, widgetGeometry, layerId);
+        elements.emplace_back(widget, widgetGeometry, clipRect, layerId);
     }
 
     void Sort()

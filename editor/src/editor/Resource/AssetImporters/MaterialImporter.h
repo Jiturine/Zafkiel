@@ -1,5 +1,5 @@
 #pragma once
-#include "editor/Resource/EditorAsset.h"
+#include "Resource/FileAssetMetadata.h"
 
 namespace Zafkiel 
 {
@@ -7,10 +7,10 @@ namespace Zafkiel
 class MaterialImporter
 {
   public:
-    Ref<EditorAssetMetadata> Import(const Path &assetPath)
+    Ref<FileAssetMetadata> Import(const Path &assetPath)
     {
         AssetHandle materialHandle;
-        auto materialMetadata = CreateRef<EditorAssetMetadata>(materialHandle, AssetType::Material, assetPath);
+        auto materialMetadata = CreateRef<FileAssetMetadata>(materialHandle, AssetType::Material, assetPath);
         return materialMetadata;
     }
 };

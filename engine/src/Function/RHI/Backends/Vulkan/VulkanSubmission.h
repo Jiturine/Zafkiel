@@ -13,11 +13,23 @@ enum class VulkanPayloadPhase
 class VulkanPayload
 {
   public:
+    struct WaitSemaphore
+    {
+        vk::Semaphore semaphore;
+        vk::PipelineStageFlags waitStages;
+        uint64 waitValue;
+    };
+
+    struct SignalSemaphore
+    {
+        vk::Semaphore semaphore;
+        uint64 signalValue;
+    };
+
     VulkanPayload() : fence(nullptr) {}
-    std::vector<vk::Semaphore> waitSemaphores; // wait before command buffers
+    std::vector<WaitSemaphore> waitSemaphores;
     std::vector<VulkanCommandBuffer *> commandBuffers;
-    std::vector<vk::Semaphore> signalSemaphores; // signaled after command buffers
-    std::vector<vk::PipelineStageFlags> waitStages;
+    std::vector<SignalSemaphore> signalSemaphores;
     vk::Fence fence;
 };
 

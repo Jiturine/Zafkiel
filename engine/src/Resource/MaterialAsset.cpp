@@ -21,6 +21,7 @@ MaterialAsset::MaterialAsset(AssetHandle handle, const std::string &name, const 
         {
             using enum MaterialAssetParameterType;
         case SampledImage: parameters[name] = MaterialAssetParameter(paramType, paramValue.As<AssetHandle>()); break;
+        case UInt: parameters[name] = MaterialAssetParameter(paramType, paramValue.As<uint32>()); break;
         case Vec3: parameters[name] = MaterialAssetParameter(paramType, paramValue.As<vec3>()); break;
         case Vec4: parameters[name] = MaterialAssetParameter(paramType, paramValue.As<vec4>()); break;
         case Mat3: parameters[name] = MaterialAssetParameter(paramType, paramValue.As<mat3>()); break;
@@ -36,6 +37,7 @@ std::string MaterialAsset::Serialize()
 {
     YamlSerializer serializer;
     serializer.BeginMap();
+    serializer.Key("ShaderFamily").Value(shaderFamily);
     serializer.Key("Parameters").BeginMap();
 
     for (auto [paramName, paramData] : parameters)
@@ -48,6 +50,7 @@ std::string MaterialAsset::Serialize()
         {
             using enum MaterialAssetParameterType;
         case SampledImage: serializer.Value(paramData.assetHandle); break;
+        case UInt: serializer.Value(paramData.uintValue); break;
         case Vec3: serializer.Value(paramData.vec3Value); break;
         case Vec4: serializer.Value(paramData.vec4Value); break;
         case Mat3: serializer.Value(paramData.mat3Value); break;
@@ -65,7 +68,17 @@ std::string MaterialAsset::Serialize()
 
 void MaterialAsset::SetTexture2D(const std::string &paramName, AssetHandle texture)
 {
+    if (static_cast<uint64>(texture) == 0)
+    {
+        parameters.erase(paramName);
+        return;
+    }
     parameters[paramName] = MaterialAssetParameter(MaterialAssetParameterType::SampledImage, texture);
+}
+
+void MaterialAsset::SetUInt(const std::string &paramName, uint32 value)
+{
+    parameters[paramName] = MaterialAssetParameter(MaterialAssetParameterType::UInt, value);
 }
 
 }

@@ -15,5 +15,6 @@ class Parser
 
     std::vector<const char *> extraArgs;
   private:
+    CXFile parsedFile = nullptr;
     void RecurseVisit(const Cursor &cursor, Node *parent);
 };

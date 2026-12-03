@@ -11,7 +11,7 @@ void Application::PushLayer(Ref<Layer> layer)
 
 void Application::Run()
 {
-    running = true;
+    running = !exitRequested;
     float time = Time::Now();
 
     while (running)
@@ -21,6 +21,7 @@ void Application::Run()
 
         for (auto& layer : layers)
         {
+            if (!running) break;
             layer->OnUpdate(timestep);
         }
 
@@ -31,6 +32,8 @@ void Application::Run()
         layer->OnDetach();
         layer = nullptr;
     }
+    layers.clear();
+    exitRequested = false;
 }
 #if 0
 void Application::ExecuteMainThreadQueue()

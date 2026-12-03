@@ -12,9 +12,13 @@ static constexpr uint32 SetStride = 16;
 
 ScopedBuffer GlslCompiler::Compile(const std::string &source, GraphicsAPI api, ShaderType type, const std::string &name)
 {
+    if (source.empty())
+        Log::Fatal("{}", std::format("Shader '{}' is empty or could not be read", name));
+
     shaderc_shader_kind kind = type == ShaderType::Vertex ? shaderc_glsl_vertex_shader
                              : type == ShaderType::Fragment ? shaderc_glsl_fragment_shader
                              : type == ShaderType::Geometry ? shaderc_glsl_geometry_shader
+                             : type == ShaderType::Compute ? shaderc_glsl_compute_shader
                              : shaderc_glsl_vertex_shader;
     std::string preprocessedSource = Preprocess(source, type);
     ScopedBuffer spv;
@@ -28,7 +32,8 @@ ScopedBuffer GlslCompiler::Compile(const std::string &source, GraphicsAPI api, S
         spv = CompileVulkanSpv(preprocessedSource, name, kind);
     }
     ShaderStage::Stage shaderStage = type == ShaderType::Vertex ? ShaderStage::Vertex :
-                                     type == ShaderType::Fragment ? ShaderStage::Fragment : ShaderStage::Geometry;
+                                     type == ShaderType::Fragment ? ShaderStage::Fragment :
+                                     type == ShaderType::Geometry ? ShaderStage::Geometry : ShaderStage::Compute;
     spvReflection = CreateScope<ShaderReflection::SpirvReflection>(spv, staticUniformBuffers, api, shaderStage);
     
     return spv;
@@ -38,7 +43,7 @@ std::string GlslCompiler::Preprocess(const std::string &sourceCode, ShaderType s
 {
     peg::parser parser (R"(
 
-        Start <- (UniformBlockDecl / UniformDecl / .)*
+        Start <- (UniformBlockDecl / BufferBlockDecl / UniformDecl / .)*
 
         Qualifier <- < 'static' >?
 
@@ -46,13 +51,15 @@ std::string GlslCompiler::Preprocess(const std::string &sourceCode, ShaderType s
 
         UniformBlockDecl <- Qualifier __ < 'uniform' > __ BlockName _ Block _ < InstanceName > _ ';'
 
+        BufferBlockDecl <- < 'buffer' > __ BlockName _ Block _ < InstanceName > _ ';'
+
         Block <- '{' ( (!'}' .) / Block )* '}'
 
         BlockName    <- < [a-zA-Z_][a-zA-Z0-9_]* >
 
         InstanceName <- < [a-zA-Z_][a-zA-Z0-9_]* >
                         
-        BuiltinType  <- 'sampler2D' / 'samplerCube'
+        BuiltinType  <- 'sampler2D' / 'samplerCube' / 'image2D'
 
         _  <- [ \t\r\n]*
         __ <- [ \t\r\n]+
@@ -121,12 +128,19 @@ std::string GlslCompiler::Preprocess(const std::string &sourceCode, ShaderType s
             .text = std::format("layout(std140, set={}, binding={}) ", set, binding++),
         });
     };;
+    parser["BufferBlockDecl"] = [&](const peg::SemanticValues& sv) {
+        const size_t pos = sv.token().data() - sv.ss;
+        ops.push_back({
+            .type = ModifyOp::OpType::Insert,
+            .pos = pos,
+            .text = std::format("layout(std430, set={}, binding={}) ", set, binding++),
+        });
+    };
 
     bool success = parser.parse(sourceCode);
     if (!success)
     {
-        Log::Error("Failed to parse glsl shader!");
-        return {};
+        Log::Fatal("Failed to preprocess GLSL shader");
     }
 
     std::string result = sourceCode;
@@ -170,7 +184,8 @@ ScopedBuffer GlslCompiler::CompileVulkanSpv(const std::string &shaderCode, const
     );
 
     if (result.GetCompilationStatus() != shaderc_compilation_status_success) {
-        Log::Error("Failed to Compile Vulkan Shader! Error: {}", result.GetErrorMessage());
+        Log::Fatal("{}", std::format(
+            "Failed to compile Vulkan shader '{}': {}", shaderName, result.GetErrorMessage()));
     }
     const uint8_t *data = (const uint8_t *)result.cbegin();
     uint32_t size = (result.cend() - result.cbegin()) * sizeof(uint32_t);
@@ -202,6 +217,20 @@ ScopedBuffer GlslCompiler::CompileOpenGLSpv(Buffer vulkanSpv, const std::string 
         glslCompiler.set_decoration(sampled_image.id, spv::DecorationBinding, gl_binding);
     }
 
+    for (auto &storageBuffer : resources.storage_buffers)
+    {
+        const uint32 set = glslCompiler.get_decoration(storageBuffer.id, spv::DecorationDescriptorSet);
+        const uint32 binding = glslCompiler.get_decoration(storageBuffer.id, spv::DecorationBinding);
+        glslCompiler.set_decoration(storageBuffer.id, spv::DecorationBinding, set * SetStride + binding);
+    }
+
+    for (auto &storageImage : resources.storage_images)
+    {
+        const uint32 set = glslCompiler.get_decoration(storageImage.id, spv::DecorationDescriptorSet);
+        const uint32 binding = glslCompiler.get_decoration(storageImage.id, spv::DecorationBinding);
+        glslCompiler.set_decoration(storageImage.id, spv::DecorationBinding, set * SetStride + binding);
+    }
+
     std::string glslShaderCode = glslCompiler.compile();
 
     shaderc::Compiler compiler;
@@ -219,7 +248,8 @@ ScopedBuffer GlslCompiler::CompileOpenGLSpv(Buffer vulkanSpv, const std::string 
         shadercOptions
     );
     if (result.GetCompilationStatus() != shaderc_compilation_status_success) {
-        Log::Error("Failed to Compile Vulkan Shader! Error: {}", result.GetErrorMessage());
+        Log::Fatal("{}", std::format(
+            "Failed to compile OpenGL shader '{}': {}", shaderName, result.GetErrorMessage()));
     }
 
     const uint8_t *data = (const uint8_t *)result.cbegin();

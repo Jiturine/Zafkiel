@@ -1,59 +1,45 @@
 #pragma once
-#include "Function/Render/Font.h"
+#include "Function/UI/TextLayout.h"
 #include "Function/UI/Widget.h"
 
 namespace Zafkiel
 {
 
-struct TextLine
-{
-    std::wstring_view lineText;
-};
-
 class Text : public Widget
 {
   public:
-    void Construct(const std::wstring &text, Ref<Font> font, float fontSize, vec3 color, float wrapWidth) 
+    void Construct(const std::string &text, Ref<Font> font, float fontSize, vec3 color, bool wrap = false, float wrapWidth = 100.0f)
     {
-        this->text = text;
         this->font = font;
         this->fontSize = fontSize;
         this->color = color;
         this->wrapWidth = wrapWidth;
-        dirty = true;
-        UpdateTextLinesIfDirty();
+        textLayout.SetText(text);
+        textLayout.SetFont(font);
+        textLayout.SetFontSize(fontSize);
+        textLayout.SetWrap(wrap);
+        textLayout.SetWrapWidth(wrapWidth);
     }
 
-    void SetText(const std::wstring &str)
+    void SetText(const std::string &str)
     {
-        dirty = true;
-        text = str;
+        textLayout.SetText(str);
     }
 
     virtual uint32 GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementList &drawElementList, WidgetGeometryList &widgetGeometryList, uint32 layerId) override;
-    
+
     virtual vec2 GetDesiredSize() const override;
 
   private:
-    float CalculateLineWidth(std::wstring_view textLine, const Ref<Font> &font, float fontSize) const;
+    float wrapWidth = 100.0f;
 
-    void UpdateTextLinesIfDirty();
-
-    bool dirty;
-
-    bool wrap = false;
-
-    float width;
-
-    float fontSize;
+    float fontSize = 0.0f;
 
     Ref<Font> font;
 
     vec3 color = vec3(0.0f, 0.0f, 0.0f);
 
-    std::wstring text;
-
-    std::vector<TextLine> textLines;
+    mutable TextLayout textLayout;
 };
 
 }

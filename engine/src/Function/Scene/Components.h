@@ -2,51 +2,27 @@
 #include "Core/Meta/Reflection/Refl.h"
 #include "Core/Meta/Serializer/CustomSerialize.h"
 #include "Core/Base/UUID.h"
-#include "Function/Scene/Entity.h"
 #include "Resource/Asset.h"
+#include "Function/Render/Camera.h"
 
 namespace Zafkiel
 {
 struct [[refl]] TransformComponent
 {
-    vec3 position;
-    quat rotation;
+    vec3 position = vec3(0.0f);
+    quat rotation = quat(1.0f, 0.0f, 0.0f, 0.0f);
     vec3 scale = vec3(1.0f);
-    Entity parent;
-    std::vector<Entity> children;
 
     TransformComponent() = default;
-    TransformComponent(vec3 pos, quat rot = quat(), vec3 scale = vec3(1.0f))
+    TransformComponent(vec3 pos, quat rot = quat(1.0f, 0.0f, 0.0f, 0.0f), vec3 scale = vec3(1.0f))
         : position(pos), rotation(rot), scale(scale) {}
-
-    const mat4 &GetWorldMatrix() const;
-    mat4 &GetWorldMatrix();
-
-    void SetWorldMatrix(const mat4 &matrix);
-
-    vec3 GetWorldPosition() const;
-    quat GetWorldRotation() const;
-    vec3 GetWorldScale() const;
 
     void SetLocalMatrix(const mat4 &matrix);
     void SetPosition(const vec3 &newPosition);
     void SetRotation(const quat &newRotation);
     void SetScale(const vec3 &newScale);
 
-    void SetParent();
-    void AddChild();
-    void RemoveChild();
-
     glm::mat4 GetLocalMatrix() const;
-
-    friend class Entity;
-  private:
-    mutable mat4 worldMatrix = mat4(1.0f);
-    mutable bool worldMatrixDirty = true;
-
-    void MarkDirty();
-
-    void CalculateWorldMatrix() const;
 
 };
 
@@ -112,20 +88,31 @@ struct Serialization<LightComponent>
     static void Deserialize(AnyRef instance, AnyRef context, IDeserializer &data);
 };
 
-struct [[refl]] ScriptComponent
+// 只保存场景中的相机设置；姿态来自实体世界变换，输出尺寸来自实际视口。
+struct [[refl]] CameraComponent
 {
-    UUID entityUUID;
-    std::vector<std::string> scripts;
+    float orthographicSize = 10.0f;
+    float orthographicNear = -1.0f, orthographicFar = 1.0f;
+
+    float perspectiveFOV = 45.0f;
+    float perspectiveNear = 0.3f, perspectiveFar = 1000.0f;
+
+    CameraProjectionType projectionType = CameraProjectionType::Orthographic;
+
+    bool isMainCamera = false;
+
+    // 更新已有 Camera，保留其身份及历史；局部 -Z 为观察方向，+Y 为上方，忽略缩放。
+    bool UpdateCamera(Camera &camera, const mat4 &worldMatrix, uint32 viewportWidth, uint32 viewportHeight) const;
 };
 
 template <>
-struct Serialization<ScriptComponent>
+struct Serialization<CameraComponent>
 {
     static constexpr bool has_serialize = true;
     static void Serialize(const AnyRef instance, AnyRef context, ISerializer &out);
     static void Deserialize(AnyRef instance, AnyRef context, IDeserializer &data);
 };
 
-using ComponentList = std::tuple<TransformComponent, TagComponent, SpriteRendererComponent, MeshComponent, MaterialComponent, LightComponent, ScriptComponent>;
+using ComponentList = std::tuple<TransformComponent, TagComponent, SpriteRendererComponent, MeshComponent, MaterialComponent, LightComponent, CameraComponent>;
 
 }

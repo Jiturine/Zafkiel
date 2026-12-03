@@ -1,6 +1,5 @@
 #include "Function/Scene/Entity.h"
-#include "Function/Scene/Components.h"
-#include "Function/Scene/Scene.h"
+#include "Function/Scene/World.h"
 
 namespace Zafkiel
 {
@@ -9,49 +8,37 @@ const Entity Entity::null;
 
 bool Entity::HasParent() const
 {
-    return registry->all_of<TransformComponent>(handle) && registry->get<TransformComponent>(handle).parent;
+    return bool(GetParent());
 }
 
 Entity Entity::GetParent() const
 {
-    return registry->get<TransformComponent>(handle).parent;
+    return world ? world->GetParent(*this) : Entity::null;
 }
 
 bool Entity::HasChildren() const
 {
-    return registry->all_of<TransformComponent>(handle) && !registry->get<TransformComponent>(handle).children.empty();
+    return world && world->HasEntity(*this) && !world->GetHierarchy().GetChildren(handle).empty();
 }
 
 std::vector<Entity> Entity::GetChildren() const
 {
-    return registry->get<TransformComponent>(handle).children;
+    return world ? world->GetChildren(*this) : std::vector<Entity>{};
 }
 
-void Entity::SetParent(Entity parent)
+bool Entity::SetParent(Entity parent, ReparentMode mode)
 {
-    auto &transform = registry->get<TransformComponent>(handle);
-    mat4 prevWorldMatrix = transform.GetWorldMatrix();
-    auto prevParent = transform.parent;
-    if (prevParent)
-    {
-        prevParent.RemoveChild(*this);
-    }
-    transform.parent = parent;
-    transform.SetWorldMatrix(prevWorldMatrix);
-    if (parent)
-        parent.AddChild(*this);
+    return world && world->SetParent(*this, parent, mode);
 }
 
-void Entity::RemoveChild(Entity child)
+mat4 Entity::GetWorldMatrix() const
 {
-    auto &children = registry->get<TransformComponent>(handle).children;
-    children.erase(std::find(children.begin(), children.end(), child));
+    return world ? world->GetWorldMatrix(*this) : mat4(1.0f);
 }
 
-void Entity::AddChild(Entity child)
+bool Entity::SetWorldMatrix(const mat4 &matrix)
 {
-    auto &children = registry->get<TransformComponent>(handle).children;
-    children.push_back(child);
+    return world && world->SetWorldMatrix(*this, matrix);
 }
 
 UUID Entity::GetUUID() const

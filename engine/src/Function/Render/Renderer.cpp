@@ -1,20 +1,12 @@
 #include "Function/Render/Renderer.h"
+#include "Function/Render/DeferredRenderPipeline.h"
 #include "Function/RHI/RHI.h"
 #include "Function/RHI/Backends/OpenGL/OpenGLRHI.h"
 #include "Function/RHI/Backends/Vulkan/VulkanRHI.h"
 #include "Core/Async/TaskGraph.h"
 
-#include <imgui.h>
-#include <backends/imgui_impl_sdl3.h>
-#include <backends/imgui_impl_opengl3.h>
-#include <backends/imgui_impl_vulkan.h>
-
-#include "Resource/Texture2DAsset.h"
 #include "Resource/MaterialAsset.h"
 #include "Resource/MeshAsset.h"
-#include "Resource/FontAsset.h"
-
-#include "Function/RHI/ShaderReflection.h"
 
 namespace Zafkiel 
 {
@@ -25,6 +17,7 @@ Renderer::Renderer(GraphicsAPI API)
 
     Fence initFence;
     TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [this, API, &initFence](){
+        renderThread = std::this_thread::get_id();
         if (API == GraphicsAPI::OpenGL)
         {
             GlobalRHI = CreateScope<OpenGLRHI>();
@@ -35,9 +28,8 @@ Renderer::Renderer(GraphicsAPI API)
         }
         GlobalRHICmdList = CreateScope<RHICommandListImmediate>(GlobalRHI->GetGraphicsContext(), *GlobalRHI.get());
 
-        // InitImGui(window.GetHandle());
-
-        renderTargetPool = CreateScope<RenderTargetPool>();
+        renderGraphResourcePool = CreateScope<RenderGraphResourcePool>();
+        pipeline = CreateScope<DeferredRenderPipeline>(*renderGraphResourcePool);
 
         initFence.Signal();
     });
@@ -49,7 +41,10 @@ Renderer::~Renderer()
 {
     Fence destroyFence;
     TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [&](){
-        renderTargetPool = nullptr;
+        GlobalRHI->WaitIdle();
+        pipeline = nullptr;
+        scenes.clear();
+        renderGraphResourcePool = nullptr;
         meshes.clear();
         materials.clear();
 
@@ -64,92 +59,95 @@ Renderer::~Renderer()
 
 }
 
-#if 0
-void Renderer::InitImGui(SDL_Window* window)
+void Renderer::BeginFrame()
 {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
-
-    float main_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
-    ImGuiStyle &style = ImGui::GetStyle();
-    style.ScaleAllSizes(main_scale);
-    style.FontScaleDpi = main_scale;
-    io.ConfigDpiScaleFonts = true;
-    io.ConfigDpiScaleViewports = true;
-
-    ImGui::StyleColorsDark();
-
-    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
-    {
-        style.WindowRounding = 0.0f;
-        style.Colors[ImGuiCol_WindowBg].w = 1.0f;
-    }
-    io.Fonts->AddFontFromFileTTF("assets/fonts/HarmonyOS_Sans_SC/HarmonyOS_Sans_SC_Regular.ttf");
-
-    if (GlobalRHI->GetAPI() == GraphicsAPI::OpenGL)
-    {
-        OpenGLRHI *glRHI = static_cast<OpenGLRHI *>(GlobalRHI.get());
-        ImGui_ImplSDL3_InitForOpenGL(window, glRHI->GetGLContext());
-        ImGui_ImplOpenGL3_Init("#version 450");
-    }
-    else 
-    {
-        VulkanRHI *vulkanRHI = static_cast<VulkanRHI *>(GlobalRHI.get());
-        VulkanDevice &device = vulkanRHI->GetDevice();
-
-        RenderTargetDesc renderTargetDesc 
-        {
-            .colorAttachmentDescs
-            {
-                {
-                    .format = ImageFormat::RGBA8,
-                    .sampleCount = 1,
-                },
-            }
-        };
-        VulkanRenderTargetInfo renderTargetInfo(renderTargetDesc);
-
-        auto renderPass = device.GetRenderPassManager().GetOrCreateRenderPass(renderTargetInfo);
-
-        ImGui_ImplSDL3_InitForVulkan(window);
-        ImGui_ImplVulkan_InitInfo init_info{};
-
-        init_info.ApiVersion = VK_API_VERSION_1_4;
-        init_info.Instance = *vulkanRHI->GetInstance();
-        init_info.PhysicalDevice = *device.GetPhysicalHandle();
-        init_info.Device = *device.GetHandle();
-        init_info.QueueFamily = device.GetGraphicsQueue().GetQueueFamilyIndex();
-        init_info.Queue = *device.GetGraphicsQueue().GetHandle();
-        init_info.PipelineCache = nullptr;
-        init_info.DescriptorPool = *device.GetDescriptorManager().GetDescriptorPool();
-        init_info.PipelineInfoMain.RenderPass = *renderPass->GetHandle();
-        init_info.PipelineInfoMain.Subpass = 0;
-        init_info.MinImageCount = 3;
-        init_info.ImageCount = 3;
-        init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-        ImGui_ImplVulkan_Init(&init_info);
-    }
+    if (std::this_thread::get_id() != renderThread)
+        Log::Fatal("Renderer::BeginFrame must run on the render thread");
+    if (frameActive)
+        Log::Fatal("Renderer::BeginFrame requires the previous frame to end first");
+    frameActive = true;
 }
 
-void Renderer::DestroyImGui() 
+void Renderer::ExecuteGraph(RenderGraph &graph)
 {
-    if (GlobalRHI->GetAPI() == GraphicsAPI::OpenGL)
-        ImGui_ImplOpenGL3_Shutdown();
-    else if (GlobalRHI->GetAPI() == GraphicsAPI::Vulkan)
-    {
-        // graphicsContext.As<VulkanContext>().GetDevice()->GetHandle().waitIdle();
-        ImGui_ImplVulkan_Shutdown();
-    }
-    ImGui_ImplSDL3_Shutdown();
-    ImGui::DestroyContext();
+    if (std::this_thread::get_id() != renderThread || !frameActive)
+        Log::Fatal("Renderer::ExecuteGraph requires an active render-thread frame");
+    graph.Execute(*GlobalRHICmdList, renderGraphResourcePool.get());
 }
 
-#endif
+RHISubmitResult Renderer::EndFrame()
+{
+    if (std::this_thread::get_id() != renderThread)
+        Log::Fatal("Renderer::EndFrame must run on the render thread");
+    if (!frameActive)
+        Log::Fatal("Renderer::EndFrame requires an active frame");
+    GlobalRHICmdList->FinalizeContext();
+    const auto result = GlobalRHICmdList->Submit();
+    OnSubmitted(result.submission);
+    frameActive = false;
+    return result;
+}
+
+RenderSceneHandle Renderer::RegisterScene()
+{
+    static std::atomic<uint64> next{1};
+    const auto id = next.fetch_add(1);
+    TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [this, id] { scenes.try_emplace(id); });
+    return id;
+}
+
+void Renderer::EnqueueSceneUpdate(RenderSceneHandle id, RenderSceneUpdate update)
+{
+    if (update.IsEmpty()) return;
+    TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [this, id, update = MoveTemp(update)] {
+        auto it = scenes.find(id);
+        if (it == scenes.end()) Log::Fatal("Cannot update an unregistered RenderScene");
+        it->second.Apply(update);
+    });
+}
+
+void Renderer::UnregisterScene(RenderSceneHandle id)
+{
+    if (!id) return;
+    TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [this, id] {
+        pipeline->ReleaseScene(id);
+        scenes.erase(id);
+    });
+}
+
+void Renderer::ReleaseCamera(const Camera &camera)
+{
+    const auto id = camera.GetID();
+    TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [this, id] { pipeline->ReleaseCamera(id); });
+}
+
+void Renderer::ClearAssetCache()
+{
+    Fence complete;
+    TaskGraph::Instance().EnqueueTask(NamedThreadType::RenderThread, [this, &complete] {
+        GlobalRHI->WaitIdle();
+        meshes.clear();
+        materials.clear();
+        complete.Signal();
+    });
+    complete.Wait();
+}
+
+SceneRenderOutputs Renderer::RenderScene(RenderSceneHandle scene, const Camera &camera,
+                                         const SceneRenderOptions &options)
+{
+    if (std::this_thread::get_id() != renderThread || !frameActive)
+        Log::Fatal("Renderer::RenderScene requires an active render-thread frame");
+    auto it = scenes.find(scene);
+    if (it == scenes.end()) Log::Fatal("Cannot render an unregistered RenderScene");
+    return pipeline->Render(scene, it->second, camera, options);
+}
+
+void Renderer::OnSubmitted(RHISubmissionId submission)
+{
+    pipeline->OnSubmitted(submission);
+    renderGraphResourcePool->OnSubmitted(submission, GlobalRHI->GetCompletedSubmission());
+}
 
 Ref<Mesh> Renderer::GetOrCreateMesh(AssetHandle meshAssetHandle)
 {

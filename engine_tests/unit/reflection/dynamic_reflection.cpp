@@ -5,7 +5,8 @@
 using namespace Zafkiel;
 using namespace Zafkiel::Reflection;
 
-namespace Test
+// 与二进制序列化测试隔离，避免重复注册同一个测试类型的属性。
+namespace DynamicReflectionTest
 {
 
 struct vec3

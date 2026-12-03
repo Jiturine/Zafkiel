@@ -9,7 +9,8 @@ namespace Zafkiel
 class Scene
 {
   public:
-    Scene(const std::string &data)
+    explicit Scene(const std::string &data, const Ref<ScriptContext> &scriptContext = {})
+        : world(scriptContext)
     {
         Deserialize(data);
     }

@@ -11,6 +11,7 @@ class SubWindow : public CompoundWidget
     {
         this->position = position;
         this->size = size;
+        clipping = WidgetClipping::ClipToBounds;
     }
 
     enum class ResizeOrientation
@@ -30,6 +31,11 @@ class SubWindow : public CompoundWidget
 
     vec2 GetDesiredSize() const override { return size; }
 
+    WidgetGeometry GetWindowGeometry() const
+    {
+        return {.size = size, .position = position};
+    }
+
     virtual uint32 GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementList &drawElementList, WidgetGeometryList &widgetGeometryList, uint32 layerId) override;
 
     virtual CursorReply OnCursorQuery(WidgetGeometry widgetGeometry, PointerEvent &event) override;
@@ -39,6 +45,8 @@ class SubWindow : public CompoundWidget
     virtual Reply OnMouseMove(WidgetGeometry widgetGeometry, PointerEvent& event) override;
 
     virtual Reply OnMouseButtonUp(WidgetGeometry widgetGeometry, PointerEvent &event) override;
+
+    virtual void OnMouseCaptureLost() override { isResizing = false; }
 
     void MoveTo(vec2 position)
     {
@@ -54,11 +62,11 @@ class SubWindow : public CompoundWidget
 
     vec2 position;
 
-    bool isResizing;
+    bool isResizing = false;
 
-    ResizeOrientation resizeOrientation;
+    ResizeOrientation resizeOrientation = ResizeOrientation::SouthEast;
 
-    ResizeSide resizeSide;
+    ResizeSide resizeSide = ResizeSide::BottomRight;
 
     static constexpr float resizeDetectOffset = 5.0f;
 };

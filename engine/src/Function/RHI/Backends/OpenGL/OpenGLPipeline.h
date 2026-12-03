@@ -6,7 +6,7 @@ namespace Zafkiel
 {
 
 class OpenGLBuffer;
-class OpenGLTexture;
+class OpenGLTextureBase;
 
 GLenum PrimitiveTopologyToOpenGLType(PrimitiveTopology type);
 
@@ -22,13 +22,39 @@ struct OpenGLPendingPipelineResources
 
     std::unordered_map<uint32, std::optional<uint32>> dynamicUniformBufferIndices;
 
-    std::unordered_map<uint32, OpenGLTexture *> textures;
+    std::unordered_map<uint32, OpenGLTextureBase *> textures;
+
+    std::unordered_map<uint32, OpenGLBuffer *> storageBuffers;
+
+    std::unordered_map<uint32, OpenGLTextureBase *> storageTextures;
+};
+
+class OpenGLComputePipeline : public RHIComputePipeline
+{
+  public:
+    explicit OpenGLComputePipeline(const RHIComputePipelineDesc &desc);
+    ~OpenGLComputePipeline() override;
+
+    void SetPendingResources();
+    void SetUniformBuffer(const std::string &name, RHIBuffer *buffer) override;
+    void SetStorageBuffer(const std::string &name, RHIBuffer *buffer) override;
+    void SetTexture(const std::string &name, RHITexture *texture) override;
+    void SetStorageTexture(const std::string &name, RHITexture *texture) override;
+    void ClearResources() override { pendingResources = {}; }
+
+    GLuint GetShaderProgram() const { return shaderProgram; }
+
+  private:
+    GLuint shaderProgram = 0;
+    OpenGLPendingPipelineResources pendingResources;
 };
 
 class OpenGLGraphicsPipeline : public RHIGraphicsPipeline
 {
   public:
     OpenGLGraphicsPipeline(const RHIGraphicsPipelineDesc &desc);
+
+    virtual ~OpenGLGraphicsPipeline();
 
     void SetPendingResources();
 

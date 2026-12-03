@@ -1,3 +1,10 @@
 parser/3rdparty/LLVM/bin/Linux/libclang.so.20.1 filter=lfs diff=lfs merge=lfs -text
 3rdparty/vulkanSDK/lib/libVkLayer_gfxreconstruct.so filter=lfs diff=lfs merge=lfs -text
 3rdparty/vulkanSDK/lib/libVkLayer_khronos_validation.so filter=lfs diff=lfs merge=lfs -text
+3rdparty/icu/lib/libicudata.so.78.3 filter=lfs diff=lfs merge=lfs -text
+3rdparty/icu/lib/libicui18n.so.78.3 filter=lfs diff=lfs merge=lfs -text
+3rdparty/icu/lib/libicuuc.so.78.3 filter=lfs diff=lfs merge=lfs -text
+# 保留第三方头文件的原始空白，不把它们当作项目源码的格式错误。
+3rdparty/icu/include/** -whitespace
+3rdparty/mono/packages/*.zip filter=lfs diff=lfs merge=lfs -text
+3rdparty/mono/LICENSE.* -whitespace

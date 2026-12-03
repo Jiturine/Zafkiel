@@ -3,10 +3,11 @@
 namespace Zafkiel 
 {
 
-Ref<Project> ProjectManager::CreateProjectImpl(const ProjectConfig &config)
+Ref<Project> ProjectManager::OpenProject(const Path &path)
 {
-    currentProject = CreateRef<Project>(config);
-    return currentProject;
+    auto project = Project::Load(path);
+    if (project) instance->currentProject = project;
+    return project;
 }
 
 }

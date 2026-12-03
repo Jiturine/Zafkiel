@@ -11,6 +11,8 @@ class Border : public CompoundWidget
     {
     };
 
+    void Construct() {}
+
     virtual uint32 GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementList &drawElementList, WidgetGeometryList &widgetGeometryList, uint32 layerId) override;
 
     Border *SetBackground(const BorderBackgroundSlot &background) 

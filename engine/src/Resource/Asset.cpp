@@ -16,6 +16,7 @@ AssetMetadata::AssetMetadata(AssetHandle handle, AssetType type)
     case Material: detail = CreateScope<MaterialMetadata>(); break;
     case Shader: detail = CreateScope<ShaderMetadata>(); break;
     case Scene: detail = CreateScope<SceneMetadata>(); break;
+    case Font: detail = CreateScope<FontMetadata>(); break;
     default:
         Log::Error("Unknown Asset Type!");
         break;

@@ -17,6 +17,7 @@ std::string MustacheManager::ReadFile(const std::string &path)
     if (!file.is_open())
     {
         throw std::runtime_error("Failed to open file: " + path);
+        return "";
     }
     std::stringstream buffer;
     buffer << file.rdbuf();

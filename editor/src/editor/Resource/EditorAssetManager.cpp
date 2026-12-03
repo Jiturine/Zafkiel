@@ -1,19 +1,7 @@
-#include "Core/Base/Utils.h"
 #include "editor/Resource/EditorAssetManager.h"
-#include "Core/Meta/Serializer/YamlSerializer.h"
-#include "Function/Render/Renderer.h"
-#include "Function/Scene/Scene.h"
-#include "Resource/SceneAsset.h"
-#include "Resource/ShaderAsset.h"
-#include "Resource/Texture2DAsset.h"
-#include "stb_image.h"
+#include "editor/Resource/AssimpImporter.h"
 #include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
-#include "Platform/Filesystem/Filesystem.h"
-#include "Resource/Texture2DAsset.h"
-#include "Resource/MaterialAsset.h"
-
+#include "Resource/AssetMetadataSerializers/AssetMetadataSerializer.h"
 #include "editor/Resource/AssetImporters/MeshImporter.h"
 #include "editor/Resource/AssetImporters/ModelImporter.h"
 #include "editor/Resource/AssetImporters/Texture2DImporter.h"
@@ -21,158 +9,13 @@
 #include "editor/Resource/AssetImporters/MaterialImporter.h"
 #include "editor/Resource/AssetImporters/FontImporter.h"
 
-#include "editor/Resource/AssetLoaders/MeshLoader.h"
-#include "editor/Resource/AssetLoaders/ModelLoader.h"
-#include "editor/Resource/AssetLoaders/MaterialLoader.h"
-#include "editor/Resource/AssetLoaders/SceneLoader.h"
-#include "editor/Resource/AssetLoaders/Texture2DLoader.h"
-#include "editor/Resource/AssetLoaders/FontLoader.h"
-
-#include "editor/Resource/AssetMetadataSerializers/MeshMetadataSerializer.h"
-#include "editor/Resource/AssetMetadataSerializers/ModelMetadataSerializer.h"
-#include "editor/Resource/AssetMetadataSerializers/MaterialMetadataSerializer.h"
-#include "editor/Resource/AssetMetadataSerializers/SceneMetadataSerializer.h"
-#include "editor/Resource/AssetMetadataSerializers/Texture2DMetadataSerializer.h"
-#include "editor/Resource/AssetMetadataSerializers/FontMetadataSerializer.h"
-
 namespace Zafkiel
 {
-    
-static std::unordered_map<AssetType, std::function<Scope<AssetLoader>()>> createAssetLoaderFuncs
+
+AssetHandle EditorAssetManager::GetOrCreateAssetHandle(const Path &assetPath) const
 {
-    {AssetType::Material, [](){ return CreateScope<MaterialLoader>(); } },
-    {AssetType::Model, [](){ return CreateScope<ModelLoader>(); } },
-    {AssetType::Mesh, [](){ return CreateScope<MeshLoader>(); } },
-    {AssetType::Scene, [](){ return CreateScope<SceneLoader>(); } },
-    {AssetType::Texture2D, [](){ return CreateScope<Texture2DLoader>(); } },
-    {AssetType::Font, [](){ return CreateScope<Texture2DLoader>(); } },
-};
-
-static std::unordered_map<AssetType, std::function<Scope<AssetMetadataSerializer>()>> createAssetMetadataSerializerFuncs
-{
-    {AssetType::Material, [](){ return CreateScope<MaterialMetadataSerializer>(); } },
-    {AssetType::Model, [](){ return CreateScope<ModelMetadataSerializer>(); } },
-    {AssetType::Mesh, [](){ return CreateScope<MeshMetadataSerializer>(); } },
-    {AssetType::Scene, [](){ return CreateScope<SceneMetadataSerializer>(); } },
-    {AssetType::Texture2D, [](){ return CreateScope<Texture2DMetadataSerializer>(); } },
-    {AssetType::Font, [](){ return CreateScope<FontMetadataSerializer>(); } },
-};
-
-bool EditorAssetManager::IsAssetValid(AssetHandle handle) const
-{
-    return assetRegistry.contains(handle);
-}
-bool EditorAssetManager::IsAssetLoaded(AssetHandle handle) const
-{
-    return loadedAssets.contains(handle);
-}
-bool EditorAssetManager::IsFileRegisterd(const Path &path) const
-{
-    return registeredFiles.contains(path);
-}
-AssetHandle EditorAssetManager::GetRegisterdAsset(const Path &assetPath) const
-{
-    return registeredFiles.at(assetPath);
-}
-
-// 尽量延迟加载依赖项
-Ref<Asset> EditorAssetManager::GetAsset(AssetHandle handle)
-{
-    auto metadata = GetAssetMetadata(handle).As<EditorAssetMetadata>();
-    if (!metadata) return nullptr;
-
-    if (auto it = loadedAssets.find(handle); it != loadedAssets.end())
-    {
-        return it->second;
-    }
-
-    Scope<AssetLoader> loader = createAssetLoaderFuncs[metadata->type]();
-    auto asset = loader->Load(metadata);
-    loadedAssets[handle] = asset;
-
-    return asset;
-}
-
-// 主动加载所有依赖资源
-Ref<Asset> EditorAssetManager::LoadAsset(AssetHandle handle)
-{
-    auto metadata = GetAssetMetadata(handle).As<EditorAssetMetadata>();
-    if (!metadata) return nullptr;
-
-    for (AssetHandle dep : metadata->dependencies)
-    {
-        if (!loadedAssets.contains(dep))
-        {
-            LoadAsset(dep);
-        }
-    }
-
-    if (auto it = loadedAssets.find(handle); it != loadedAssets.end())
-    {
-        return it->second;
-    }
-
-    Scope<AssetLoader> loader = createAssetLoaderFuncs[metadata->type]();
-    auto asset = loader->Load(metadata);
-    loadedAssets[handle] = asset;
-
-    return asset;
-}
-
-Ref<AssetMetadata> EditorAssetManager::GetAssetMetadata(AssetHandle handle)
-{
-    if (auto it = assetRegistry.find(handle); it == assetRegistry.end())
-    {
-        Log::Error("Asset Handle: {} doesn't exist!", (uint64_t)handle);
-        return nullptr;
-    }
-    else
-        return it->second;
-}
-
-void EditorAssetManager::SetAssetDirectory(const Path &path)
-{
-    assetDirectory = path;
-}
-
-Path EditorAssetManager::GetAssetDirectory()
-{
-    return assetDirectory;
-}
-
-void EditorAssetManager::RegisterAssets()
-{
-    for (auto &dir : std::filesystem::recursive_directory_iterator(assetDirectory))
-    {
-        if (dir.is_regular_file() && dir.path().extension() == ".meta")
-        {
-            Path relativeAssetPath = Path(dir.path()).RelativeTo(assetDirectory);
-            RegisterAsset(relativeAssetPath);
-        }
-    }
-}
-
-void EditorAssetManager::RegisterAsset(const Path &metadataPath)
-{
-    Path assetPath = metadataPath;
-    assetPath.replace_extension("");
-    
-    if (registeredFiles.contains(assetPath))
-    {
-        Log::Warn("Asset Already Registered! Path: {}", metadataPath.string());
-        return;
-    }
-
-    std::string str = FileSystem::ReadText(assetDirectory / metadataPath);
-    YamlDeserializer data(str);
-
-    AssetType assetType = data["Type"].As<AssetType>();
-    
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[assetType]();
-    auto metadata = serializer->Deserialize(data, assetPath);
-
-    registeredFiles[assetPath] = metadata->handle;
-    assetRegistry[metadata->handle] = metadata;
+    const auto handle = GetRegisteredAsset(assetPath);
+    return static_cast<uint64>(handle) != 0 ? handle : AssetHandle{};
 }
 
 AssetHandle EditorAssetManager::ImportAsset(const Path &assetPath)
@@ -184,17 +27,14 @@ AssetHandle EditorAssetManager::ImportAsset(const Path &assetPath)
     }
     if (registeredFiles.contains(assetPath.string()))
     {
-        Log::Warn("Asset Already Registered! Path: {}", assetPath.string());
-        return {};
+        return registeredFiles.at(assetPath.string());
     }
     std::string ext = assetPath.extension().string();
-    if (ext == ".png" || ext == ".tga" || ext == ".jpg")
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext == ".png" || ext == ".tga" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
+        ext == ".psd" || ext == ".gif" || ext == ".hdr" || ext == ".pic" || ext == ".pnm")
     {
         return ImportTexture2D(assetPath);
-    }
-    else if (ext == ".fbx" || ext == ".obj" || ext == ".gltf" || ext == ".pmx")
-    {
-        return ImportModel(assetPath);
     }
     else if (ext == ".zaf")
     {
@@ -207,6 +47,11 @@ AssetHandle EditorAssetManager::ImportAsset(const Path &assetPath)
     else if (ext == ".ttf")
     {
         return ImportFont(assetPath);
+    }
+    // 优先识别引擎格式，Assimp 也会把 .mesh 当作 Ogre 文件。
+    else if (Assimp::Importer{}.IsExtensionSupported(ext))
+    {
+        return ImportModel(assetPath);
     }
     else
     {
@@ -221,11 +66,11 @@ AssetHandle EditorAssetManager::ImportMaterial(const Path &path)
     auto metadata = importer.Import(path);
 
     assetRegistry[metadata->handle] = metadata;
-    registeredFiles[metadata->filePath] = metadata->handle;
+    registeredFiles[metadata->filePath.string()] = metadata->handle;
 
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[AssetType::Material]();
+    Scope<AssetMetadataSerializer> serializer = CreateAssetMetadataSerializer(AssetType::Material);
     std::string metadataStr = serializer->Serialize(metadata);
-    FileSystem::SaveText(assetDirectory / (metadata->filePath.string() + ".meta"), metadataStr);
+    FileSystem::SaveText(GetAssetDirectory() / (metadata->filePath.string() + ".meta"), metadataStr);
 
     return metadata->handle;
 }
@@ -234,15 +79,67 @@ AssetHandle EditorAssetManager::ImportModel(const Path &path, ShaderFamily shade
 {
     ModelImporter importer;
     auto metadata = importer.Import(path, shaderFamily);
+    if (!metadata) return AssetHandle{0};
 
     assetRegistry[metadata->handle] = metadata;
-    registeredFiles[metadata->filePath] = metadata->handle;
+    registeredFiles[metadata->filePath.string()] = metadata->handle;
 
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[AssetType::Model]();
+    Scope<AssetMetadataSerializer> serializer = CreateAssetMetadataSerializer(AssetType::Model);
     std::string metadataStr = serializer->Serialize(metadata);
-    FileSystem::SaveText(assetDirectory / (metadata->filePath.string() + ".meta"), metadataStr);
+    FileSystem::SaveText(GetAssetDirectory() / (metadata->filePath.string() + ".meta"), metadataStr);
 
     return metadata->handle;
+}
+
+AssetHandle EditorAssetManager::ImportModelFile(const Path &source, const Path &destination, ShaderFamily shaderFamily)
+{
+    std::error_code error;
+    const Path folder = std::filesystem::weakly_canonical(GetAssetDirectory() / destination, error);
+    const auto relative = folder.lexically_relative(GetAssetDirectory());
+    if (error || relative.empty() || *relative.begin() == ".." ||
+        !std::filesystem::is_directory(folder, error) || error) return AssetHandle{0};
+    const Path file = std::filesystem::canonical(source, error);
+    std::string extension = file.extension().string();
+    std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (error || !std::filesystem::is_regular_file(file, error) || error ||
+        !Assimp::Importer{}.IsExtensionSupported(extension)) return AssetHandle{0};
+    const Path generated = folder / (file.stem().string() + "_generated");
+    if (std::filesystem::exists(generated, error) || error)
+    {
+        Log::Error("Model import destination already exists: {}", generated.string());
+        return AssetHandle{0};
+    }
+    // 新导入只写入这个独立目录；失败时恢复索引，不影响已有场景或资产。
+    const auto oldRegistry = assetRegistry;
+    const auto oldFiles = registeredFiles;
+    const auto oldLoaded = loadedAssets;
+    AssetHandle handle{0};
+    try
+    {
+        ModelImporter importer;
+        if (auto metadata = importer.Import(file, shaderFamily, Path(relative)))
+        {
+            assetRegistry[metadata->handle] = metadata;
+            registeredFiles[metadata->filePath.string()] = metadata->handle;
+            if (FileSystem::SaveTextAtomic(GetAssetDirectory() / (metadata->filePath.string() + ".meta"),
+                CreateAssetMetadataSerializer(AssetType::Model)->Serialize(metadata)))
+            {
+                FileAssetManager validation;
+                if (validation.RegisterAssets(GetAssetDirectory()) && validation.LoadAsset(metadata->handle)) handle = metadata->handle;
+            }
+        }
+    }
+    catch (const std::filesystem::filesystem_error &failure) { Log::Error("Model import failed: {}", failure.what()); }
+    if (static_cast<uint64>(handle) == 0)
+    {
+        assetRegistry = oldRegistry;
+        registeredFiles = oldFiles;
+        loadedAssets = oldLoaded;
+        // generated 已验证为本次新建的具体子目录，绝不清理来源文件或目标父目录。
+        std::filesystem::remove_all(generated, error);
+        if (error) Log::Error("Cannot remove incomplete model import '{}': {}", generated.string(), error.message());
+    }
+    return handle;
 }
 
 AssetHandle EditorAssetManager::ImportMesh(const Path &path)
@@ -251,11 +148,11 @@ AssetHandle EditorAssetManager::ImportMesh(const Path &path)
     auto metadata = importer.Import(path);
 
     assetRegistry[metadata->handle] = metadata;
-    registeredFiles[metadata->filePath] = metadata->handle;
+    registeredFiles[metadata->filePath.string()] = metadata->handle;
 
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[AssetType::Mesh]();
+    Scope<AssetMetadataSerializer> serializer = CreateAssetMetadataSerializer(AssetType::Mesh);
     std::string metadataStr = serializer->Serialize(metadata);
-    FileSystem::SaveText(assetDirectory / (metadata->filePath.string() + ".meta"), metadataStr);
+    FileSystem::SaveText(GetAssetDirectory() / (metadata->filePath.string() + ".meta"), metadataStr);
 
     return metadata->handle;
 }
@@ -266,11 +163,11 @@ AssetHandle EditorAssetManager::ImportFont(const Path &path)
     auto metadata = importer.Import(path);
 
     assetRegistry[metadata->handle] = metadata;
-    registeredFiles[metadata->filePath] = metadata->handle;
+    registeredFiles[metadata->filePath.string()] = metadata->handle;
 
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[AssetType::Font]();
+    Scope<AssetMetadataSerializer> serializer = CreateAssetMetadataSerializer(AssetType::Font);
     std::string metadataStr = serializer->Serialize(metadata);
-    FileSystem::SaveText(assetDirectory / (metadata->filePath.string() + ".meta"), metadataStr);
+    FileSystem::SaveText(GetAssetDirectory() / (metadata->filePath.string() + ".meta"), metadataStr);
 
     return metadata->handle;
 }
@@ -281,26 +178,38 @@ AssetHandle EditorAssetManager::ImportScene(const Path &path)
     auto metadata = importer.Import(path);
 
     assetRegistry[metadata->handle] = metadata;
-    registeredFiles[metadata->filePath] = metadata->handle;
+    registeredFiles[metadata->filePath.string()] = metadata->handle;
 
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[AssetType::Scene]();
+    Scope<AssetMetadataSerializer> serializer = CreateAssetMetadataSerializer(AssetType::Scene);
     std::string metadataStr = serializer->Serialize(metadata);
-    FileSystem::SaveText(assetDirectory / (metadata->filePath.string() + ".meta"), metadataStr);
+    FileSystem::SaveText(GetAssetDirectory() / (metadata->filePath.string() + ".meta"), metadataStr);
 
     return metadata->handle;
 }
 
 AssetHandle EditorAssetManager::ImportTexture2D(const Path &path, ImageFormat format)
 {
+    if (const auto found = registeredFiles.find(path.string()); found != registeredFiles.end())
+    {
+        const auto metadata = assetRegistry.at(found->second);
+        if (metadata->type != AssetType::Texture2D)
+        {
+            Log::Error("Registered asset is not a texture: {}", path.string());
+            return AssetHandle{0};
+        }
+        if (metadata->detail.As<Texture2DMetadata>().format != format)
+            Log::Warn("Texture '{}' is reused with a different requested color format", path.string());
+        return found->second;
+    }
     Texture2DImporter importer;
     auto metadata = importer.Import(path, format);
 
     assetRegistry[metadata->handle] = metadata;
-    registeredFiles[metadata->filePath] = metadata->handle;
+    registeredFiles[metadata->filePath.string()] = metadata->handle;
 
-    Scope<AssetMetadataSerializer> serializer = createAssetMetadataSerializerFuncs[AssetType::Texture2D]();
+    Scope<AssetMetadataSerializer> serializer = CreateAssetMetadataSerializer(AssetType::Texture2D);
     std::string metadataStr = serializer->Serialize(metadata);
-    FileSystem::SaveText(assetDirectory / (metadata->filePath.string() + ".meta"), metadataStr);
+    FileSystem::SaveText(GetAssetDirectory() / (metadata->filePath.string() + ".meta"), metadataStr);
 
     return metadata->handle;
 }

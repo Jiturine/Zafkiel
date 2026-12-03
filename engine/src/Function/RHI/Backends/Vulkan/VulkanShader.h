@@ -20,15 +20,18 @@ const uint32 ShaderDataTypeSize(ShaderFundamentalType type);
 class VulkanShader
 {
   public:
-    VulkanShader(Buffer code, VulkanDevice &device, ShaderResourceTable &shaderResourceTable, ShaderKey shaderKey);
+    VulkanShader(Buffer code, VulkanDevice &device, ShaderResourceTable &shaderResourceTable,
+                 ShaderKey shaderKey, uint64 shaderId);
 
-    ~VulkanShader();
+    virtual ~VulkanShader();
 
     vk::raii::ShaderModule &GetShaderModule() { return shaderModule; }
 
     ShaderResourceTable &GetShaderResourceTable() { return SRT; }
 
     ShaderKey GetShaderKey() const { return shaderKey; }
+    uint64 GetShaderId() const { return shaderId; }
+    bool MatchesCode(Buffer code) const;
 
   private:
     vk::raii::ShaderModule shaderModule;
@@ -36,6 +39,8 @@ class VulkanShader
     ShaderResourceTable &SRT;
   
     ShaderKey shaderKey;
+    uint64 shaderId;
+    std::vector<uint8> codeBytes;
 
     VulkanDevice &device;
 };
@@ -43,15 +48,27 @@ class VulkanShader
 class VulkanVertexShader : public RHIVertexShader, public VulkanShader
 {
   public:
-    VulkanVertexShader(Buffer code, VulkanDevice &device, Scope<ShaderReflection::SpirvReflection> spvReflection, ShaderKey shaderKey);
+    VulkanVertexShader(Buffer code, VulkanDevice &device, Scope<ShaderReflection::SpirvReflection> spvReflection,
+                       ShaderKey shaderKey, uint64 shaderId);
 };
 
 class VulkanFragmentShader : public RHIFragmentShader, public VulkanShader
 {
   public:
-    VulkanFragmentShader(Buffer code, VulkanDevice &device, Scope<ShaderReflection::SpirvReflection> spvReflection, ShaderKey shaderKey)
+    VulkanFragmentShader(Buffer code, VulkanDevice &device, Scope<ShaderReflection::SpirvReflection> spvReflection,
+                         ShaderKey shaderKey, uint64 shaderId)
         : RHIFragmentShader(spvReflection->GetShaderResourceTable()), 
-          VulkanShader(code, device, *shaderResourceTable.get(), shaderKey) {}
+          VulkanShader(code, device, *shaderResourceTable.get(), shaderKey, shaderId) {}
+};
+
+class VulkanComputeShader : public RHIComputeShader, public VulkanShader
+{
+  public:
+    VulkanComputeShader(Buffer code, VulkanDevice &device,
+                        Scope<ShaderReflection::SpirvReflection> spvReflection,
+                        ShaderKey shaderKey, uint64 shaderId)
+        : RHIComputeShader(spvReflection->GetShaderResourceTable()),
+          VulkanShader(code, device, *shaderResourceTable.get(), shaderKey, shaderId) {}
 };
 
 class VulkanShaderRegistry
@@ -63,40 +80,35 @@ class VulkanShaderRegistry
     {
         ShaderKey shaderKey = CalcShaderKey(code);
         
-        if (auto shader = GetShader<TShader>(shaderKey))
+        if (auto shader = GetShader<TShader>(shaderKey, code))
         {
             return shader;
         }
 
-        auto result = CreateRef<TShader>(code, device, MoveTemp(spvReflection), shaderKey);
-        shaderMap[shaderKey] = result.get();
+        auto result = CreateRef<TShader>(
+            code, device, MoveTemp(spvReflection), shaderKey, nextShaderId++);
+        shaderMap.emplace(shaderKey, result.get());
 
         return result;
     }
     
     template <typename TShader>
-    TShader *GetShader(ShaderKey shaderKey)
+    TShader *GetShader(ShaderKey shaderKey, Buffer code)
     {
-        if (shaderMap.contains(shaderKey))
+        const auto [first, last] = shaderMap.equal_range(shaderKey);
+        for (auto it = first; it != last; ++it)
         {
-            return static_cast<TShader *>(shaderMap[shaderKey]);
+            if (auto *typed = dynamic_cast<TShader *>(it->second); typed && typed->MatchesCode(code))
+                return typed;
         }
         return nullptr;
     }
 
-    VulkanShader *GetShader(ShaderKey shaderKey)
-    {
-        if (shaderMap.contains(shaderKey))
-        {
-            return shaderMap[shaderKey];
-        }
-        return nullptr;
-    }
-
-    void RemoveShader(ShaderKey shaderKey);
+    void RemoveShader(VulkanShader *shader);
 
   private:
-    std::unordered_map<ShaderKey, VulkanShader *> shaderMap;
+    std::unordered_multimap<ShaderKey, VulkanShader *> shaderMap;
+    uint64 nextShaderId = 1;
 };
 
 }

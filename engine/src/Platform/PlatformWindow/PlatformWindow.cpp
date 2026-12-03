@@ -10,7 +10,7 @@ PlatformWindow::PlatformWindow(const PlatformWindowSpecification &spec)
     if (spec.graphicsAPI == GraphicsAPI::OpenGL)
     {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     
         handle = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
@@ -19,15 +19,20 @@ PlatformWindow::PlatformWindow(const PlatformWindowSpecification &spec)
     {
         handle = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
     }
+    else
+    {
+        Log::Fatal("PlatformWindow requires a supported graphics API");
+    }
     if (!handle)
     {
-        Log::Error("Could not create a window: {}", SDL_GetError());
+        Log::Fatal("{}", std::format("Could not create a window: {}", SDL_GetError()));
     }
     SDL_SetWindowPosition(handle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 }
 
 PlatformWindow::~PlatformWindow()
 {
-    SDL_DestroyWindow(handle);
+    if (handle)
+        SDL_DestroyWindow(handle);
 }
 }

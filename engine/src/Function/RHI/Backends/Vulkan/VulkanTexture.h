@@ -32,6 +32,8 @@ class VulkanTextureBase : public RHITexture
     virtual const vk::Image &GetLowLevelImage() = 0;
 
     virtual vk::raii::ImageView &GetImageView() = 0;
+
+    virtual vk::raii::Sampler &GetSampler() = 0;
 };
 
 class VulkanTexture : public VulkanTextureBase
@@ -47,7 +49,7 @@ class VulkanTexture : public VulkanTextureBase
 
     virtual vk::raii::ImageView &GetImageView() override { return imageView; }
   
-    vk::raii::Sampler &GetSampler() { return sampler; }
+    vk::raii::Sampler &GetSampler() override { return sampler; }
 
   private:
     VulkanDevice &device;
@@ -56,5 +58,24 @@ class VulkanTexture : public VulkanTextureBase
     vk::raii::ImageView imageView;
     vk::raii::Sampler sampler;
     vk::raii::DeviceMemory memory;
+};
+
+class VulkanTextureView final : public VulkanTextureBase
+{
+  public:
+    VulkanTextureView(VulkanTexture *owner, const RHITextureViewDesc &desc, VulkanDevice &device);
+    ~VulkanTextureView();
+
+    const vk::Image &GetLowLevelImage() override { return owner->GetLowLevelImage(); }
+    vk::raii::ImageView &GetImageView() override { return imageView; }
+    vk::raii::Sampler &GetSampler() override { return owner->GetSampler(); }
+    RHITexture *GetOwnerTexture() override { return owner->GetOwnerTexture(); }
+    RHITextureSubresourceRange GetSubresourceRange() const override { return subresources; }
+
+  private:
+    Ref<VulkanTexture> owner;
+    vk::raii::ImageView imageView;
+    RHITextureSubresourceRange subresources;
+    VulkanDevice &device;
 };
 }

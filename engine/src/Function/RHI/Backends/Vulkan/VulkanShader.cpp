@@ -13,9 +13,8 @@ vk::ShaderStageFlagBits ShaderTypeToVulkanType(ShaderType type)
     case Vertex: return vk::ShaderStageFlagBits::eVertex;
     case Fragment: return vk::ShaderStageFlagBits::eFragment;
     case Geometry: return vk::ShaderStageFlagBits::eGeometry;
-    default:
-        Log::Error("Unsupported Shader Stage!");
-        return vk::ShaderStageFlagBits::eAll;
+    case Compute: return vk::ShaderStageFlagBits::eCompute;
+    default: { Log::Error("Unsupported Vulkan shader stage"); return vk::ShaderStageFlagBits::eAll; }
     }
 }
 
@@ -24,6 +23,7 @@ vk::Format ShaderDataTypeToVulkanFormat(ShaderFundamentalType type)
     switch (type)
     {
         using enum ShaderReflection::FundamentalKind;
+    case Float: return vk::Format::eR32Sfloat;
     case Float2:
         return vk::Format::eR32G32Sfloat;
     case Float3:
@@ -32,11 +32,15 @@ vk::Format ShaderDataTypeToVulkanFormat(ShaderFundamentalType type)
         return vk::Format::eR32G32B32A32Sfloat;
     case Int:
         return vk::Format::eR32Sint;
+    case Int2: return vk::Format::eR32G32Sint;
+    case Int3: return vk::Format::eR32G32B32Sint;
+    case Int4: return vk::Format::eR32G32B32A32Sint;
     case UInt:
         return vk::Format::eR32Uint;
-    default:
-        Log::Error("Failed to Convert to Vulkan Format!");
-        return vk::Format::eUndefined;
+    case UInt2: return vk::Format::eR32G32Uint;
+    case UInt3: return vk::Format::eR32G32B32Uint;
+    case UInt4: return vk::Format::eR32G32B32A32Uint;
+    default: { Log::Error("Unsupported Vulkan vertex attribute format"); return vk::Format::eUndefined; }
     }
 }
 
@@ -46,61 +50,67 @@ const ShaderReflection::Fundamental *SPIRTypeToShaderDataType(const spirv_cross:
     {
         using enum spirv_cross::SPIRType::BaseType;
     case Float:
-        if (type.columns == 1 && type.vecsize > 1) // vector
+        if (type.columns == 1)
         {
+            if (type.vecsize == 1) return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Float);
             if (type.vecsize == 2) return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Float2);
             if (type.vecsize == 3) return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Float3);
             if (type.vecsize == 4) return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Float4);
         }
+        if (type.columns == 3 && type.vecsize == 3)
+            return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Mat3);
+        if (type.columns == 4 && type.vecsize == 4)
+            return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Mat4);
         break;
     case UInt:
-        if (type.columns == 1 && type.vecsize == 1)
+        if (type.columns == 1)
         {
-            return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::UInt);
+            using enum ShaderReflection::FundamentalKind;
+            if (type.vecsize == 1) return ShaderReflection::GetFundamentalType(UInt);
+            if (type.vecsize == 2) return ShaderReflection::GetFundamentalType(UInt2);
+            if (type.vecsize == 3) return ShaderReflection::GetFundamentalType(UInt3);
+            if (type.vecsize == 4) return ShaderReflection::GetFundamentalType(UInt4);
         }
         break;
     case Int:
-        if (type.columns == 1 && type.vecsize == 1)
+        if (type.columns == 1)
         {
-            return ShaderReflection::GetFundamentalType(ShaderReflection::FundamentalKind::Int);
+            using enum ShaderReflection::FundamentalKind;
+            if (type.vecsize == 1) return ShaderReflection::GetFundamentalType(Int);
+            if (type.vecsize == 2) return ShaderReflection::GetFundamentalType(Int2);
+            if (type.vecsize == 3) return ShaderReflection::GetFundamentalType(Int3);
+            if (type.vecsize == 4) return ShaderReflection::GetFundamentalType(Int4);
         }
         break;
     default: break;
     }
-    Log::Error("Unsupported ShaderDataType!");
-    return {};
+    { Log::Error("Unsupported SPIR-V shader data type"); return nullptr; }
 }
 
 const uint32 ShaderDataTypeSize(ShaderFundamentalType type)
 {
-    switch (type)
+    const uint32 size = GetSizeOfShaderFundamentalType(type);
+    if (size == 0) Log::Fatal("Invalid vertex input type");
+    return size;
+}
+
+void VulkanShaderRegistry::RemoveShader(VulkanShader *shader)
+{
+    const auto [first, last] = shaderMap.equal_range(shader->GetShaderKey());
+    for (auto it = first; it != last; ++it)
     {
-        using enum ShaderFundamentalType;
-    case Float: return 4;
-    case Float2: return 2 * 4;
-    case Float3: return 3 * 4;
-    case Float4: return 4 * 4;
-    case Int: return 4;
-    case Int2: return 2 * 4;
-    case Int3: return 3 * 4;
-    case Int4: return 4 * 4;
-    case UInt: return 4;
-    case UInt2: return 2 * 4;
-    case UInt3: return 3 * 4;
-    case UInt4: return 4 * 4;
-    default:
-        Log::Error("Invalid Vertex Input!");
-        return 0;
+        if (it->second == shader)
+        {
+            shaderMap.erase(it);
+            return;
+        }
     }
 }
 
-void VulkanShaderRegistry::RemoveShader(ShaderKey shaderKey)
-{
-    shaderMap.erase(shaderKey);
-}
-
-VulkanShader::VulkanShader(Buffer code, VulkanDevice &device, ShaderResourceTable &shaderResourceTable, ShaderKey shaderKey)
-    : shaderModule(nullptr), device(device), shaderKey(shaderKey), SRT(shaderResourceTable)
+VulkanShader::VulkanShader(Buffer code, VulkanDevice &device, ShaderResourceTable &shaderResourceTable,
+                           ShaderKey shaderKey, uint64 shaderId)
+    : shaderModule(nullptr), device(device), shaderKey(shaderKey), shaderId(shaderId),
+      codeBytes(code.Data<uint8>(), code.Data<uint8>() + code.Size<uint8>()), SRT(shaderResourceTable)
 {
     vk::ShaderModuleCreateInfo createInfo;
     createInfo.setCode({code.Size<uint32_t>(), code.Data<uint32_t>()});
@@ -109,18 +119,31 @@ VulkanShader::VulkanShader(Buffer code, VulkanDevice &device, ShaderResourceTabl
 
 VulkanShader::~VulkanShader()
 {
-    device.GetShaderRegistry().RemoveShader(shaderKey);
+    device.GetShaderRegistry().RemoveShader(this);
 }
 
-VulkanVertexShader::VulkanVertexShader(Buffer code, VulkanDevice &device, Scope<ShaderReflection::SpirvReflection> spvReflection, ShaderKey shaderKey)
+bool VulkanShader::MatchesCode(Buffer code) const
+{
+    return code.Size<uint8>() == codeBytes.size() &&
+           std::equal(codeBytes.begin(), codeBytes.end(), code.Data<uint8>());
+}
+
+VulkanVertexShader::VulkanVertexShader(Buffer code, VulkanDevice &device,
+                                       Scope<ShaderReflection::SpirvReflection> spvReflection,
+                                       ShaderKey shaderKey, uint64 shaderId)
     : RHIVertexShader(spvReflection->GetShaderResourceTable()), 
-      VulkanShader(code, device, *shaderResourceTable.get(), shaderKey)
+      VulkanShader(code, device, *shaderResourceTable.get(), shaderKey, shaderId)
 {
     spirv_cross::Compiler compiler(code.Data<uint32>(), code.Size<uint32>());
     spirv_cross::ShaderResources resources = compiler.get_shader_resources();
 
+    auto inputs = resources.stage_inputs;
+    std::ranges::sort(inputs, {}, [&](const auto &input)
+    {
+        return compiler.get_decoration(input.id, spv::DecorationLocation);
+    });
     uint32 offset = 0;
-    for (const auto &input : resources.stage_inputs)
+    for (const auto &input : inputs)
     {
         auto &type = compiler.get_type(input.type_id);
         auto dataType = SPIRTypeToShaderDataType(type)->GetKind();

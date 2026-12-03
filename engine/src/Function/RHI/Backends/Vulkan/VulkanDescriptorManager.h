@@ -9,35 +9,72 @@ class VulkanDevice;
 class VulkanShader;
 class VulkanBuffer;
 class VulkanTexture;
+class VulkanTextureBase;
 
-using DescriptorSetHashKey = uint64;
+struct VulkanDescriptorSetKey
+{
+    uint64 shader = 0;
+    std::vector<uint64> buffers;
+    std::vector<std::pair<uint64, uint64>> images;
 
-DescriptorSetHashKey CalculateDescriptorSetHashKey( VulkanShader *shader,
+    bool operator==(const VulkanDescriptorSetKey &) const = default;
+};
+
+struct VulkanDescriptorSetKeyHash
+{
+    size_t operator()(const VulkanDescriptorSetKey &key) const;
+};
+
+struct VulkanDescriptorSetResult
+{
+    vk::DescriptorSet descriptorSet;
+    bool needsUpdate = false;
+};
+
+VulkanDescriptorSetKey MakeDescriptorSetKey(VulkanShader *shader,
     const std::vector<std::optional<VulkanBuffer *>> &bufferInfos,
-    const std::vector<std::optional<VulkanTexture *>> &imageInfos);
+    const std::vector<std::optional<VulkanTextureBase *>> &imageInfos);
 
 class VulkanDescriptorManager final
 {
   public:
     VulkanDescriptorManager(VulkanDevice &device);
 
-    vk::raii::DescriptorPool &GetDescriptorPool() { return descriptorPool; }
+    vk::raii::DescriptorPool &GetDescriptorPool() { return descriptorPools.back(); }
 
     vk::raii::DescriptorSetLayout &GetOrCreateDescriptorSetLayout(VulkanShader *shader);
 
-    vk::raii::DescriptorSet &GetOrCreateDescriptorSet(
+    VulkanDescriptorSetResult GetOrCreateDescriptorSet(
         VulkanShader *shader,
         const std::vector<std::optional<VulkanBuffer *>> &bufferInfos,
-        const std::vector<std::optional<VulkanTexture *>> &imageInfos);
+        const std::vector<std::optional<VulkanTextureBase *>> &imageInfos);
 
     void ClearCache();
 
+    void OnSubmitted(RHISubmissionId submission);
+
+    void Collect(RHISubmissionId completedSubmission);
+
   private:
-    vk::raii::DescriptorPool descriptorPool;
+    vk::raii::DescriptorPool CreateDescriptorPool();
 
-    std::unordered_map<ShaderKey, std::optional<vk::raii::DescriptorSetLayout>> descriptorSetLayouts;
+    vk::raii::DescriptorSet AllocateDescriptorSet(vk::raii::DescriptorSetLayout &layout);
 
-    std::unordered_map<DescriptorSetHashKey, std::optional<vk::raii::DescriptorSet>> descriptorSetCache;
+    std::vector<vk::raii::DescriptorPool> descriptorPools;
+
+    std::unordered_map<uint64, std::optional<vk::raii::DescriptorSetLayout>> descriptorSetLayouts;
+
+    struct DescriptorSetEntry
+    {
+        std::optional<vk::raii::DescriptorSet> descriptorSet;
+        std::vector<Ref<RHIBuffer>> buffers;
+        std::vector<Ref<RHITexture>> images;
+        RHISubmissionId lastUseSubmission = 0;
+        bool pendingUse = false;
+        bool retired = false;
+    };
+
+    std::unordered_map<VulkanDescriptorSetKey, DescriptorSetEntry, VulkanDescriptorSetKeyHash> descriptorSetCache;
 
     VulkanDevice &device;
 };

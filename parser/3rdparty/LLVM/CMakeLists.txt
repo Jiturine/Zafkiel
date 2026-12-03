@@ -7,7 +7,7 @@ if(UNIX)
 endif()
 if(WIN32)
     set_target_properties(clang PROPERTIES
-        IMPORTED_LOCATION ${CMAKE_BINARY_DIR}/bin/libclang.dll
+        IMPORTED_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}/bin/x64/libclang.dll
         IMPORTED_IMPLIB ${CMAKE_CURRENT_SOURCE_DIR}/lib/x64/libclang.lib
     )
 endif()

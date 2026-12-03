@@ -34,6 +34,9 @@ add_library(engine STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/generated/EngineReflGenerate.h
     ${CMAKE_CURRENT_SOURCE_DIR}/generated/EngineReflGenerate.cpp
 )
+if(MSVC)
+    target_compile_options(engine PUBLIC /utf-8)
+endif()
 
 set_target_properties(engine PROPERTIES 
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib/engine
@@ -47,11 +50,11 @@ target_include_directories(engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/generated)
 
 # 链接第三方库
-target_link_libraries(engine PUBLIC spdlog mono z EnTT SDL3::SDL3 glad glm yaml-cpp stb_image assimp vulkan shaderc_shared spirv_cross imgui shaderc_util msdf-atlas-gen peglib)
+target_link_libraries(engine PUBLIC spdlog mono EnTT SDL3::SDL3 glad glm yaml-cpp stb_image assimp vulkan shaderc_shared spirv_cross msdf-atlas-gen peglib icu)
 if(WIN32)
     target_link_libraries(engine PUBLIC opengl32)
 elseif(UNIX)
-    target_link_libraries(engine PUBLIC GL)
+    target_link_libraries(engine PUBLIC GL z shaderc_util)
 endif()
 
 add_custom_target(
@@ -65,3 +68,16 @@ add_dependencies(engine engine_refl_dependency)
 add_subdirectory(script_core)
 
 add_dependencies(engine script_core)
+
+# 每个宿主独立部署 Engine 资源和脚本基础程序集，不依赖 Editor 的输出目录。
+function(zafkiel_deploy_engine_assets target destination)
+    add_custom_target(${target}_engine_assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_SOURCE_DIR}/engine/assets ${destination}/assets
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_BINARY_DIR}/bin/ScriptCore.dll ${destination}/ScriptCore.dll
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_BINARY_DIR}/bin/ScriptCore.pdb ${destination}/ScriptCore.pdb
+        DEPENDS script_core)
+    add_dependencies(${target} ${target}_engine_assets)
+endfunction()

@@ -12,7 +12,9 @@ const T *Type::As() const
 
 Enum &Enum::Add(auto value, const std::string &name)
 {
-    items.emplace_back(name, static_cast<int>(value));
+    const auto found = std::ranges::find(items, name, &Item::name);
+    if (found == items.end()) items.emplace_back(name, static_cast<int>(value));
+    else found->value = static_cast<int>(value);
     return *this;
 }
 

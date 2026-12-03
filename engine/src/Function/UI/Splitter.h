@@ -2,6 +2,7 @@
 #include "Function/UI/Widget.h"
 #include "Function/UI/Slot.h"
 #include "Function/UI/LayoutUtils.h"
+#include "Function/UI/Style.h"
 
 namespace Zafkiel 
 {
@@ -21,10 +22,16 @@ class Splitter : public Widget
         }
     };
 
-    void Construct(LayoutRule layoutRule)
+    void Construct(LayoutRule layoutRule, std::string styleName = "Splitter")
     {
         this->layoutRule = layoutRule;
+        this->styleName = MoveTemp(styleName);
     }
+
+    Splitter *SetStyleName(std::string name) { styleName = MoveTemp(name); return this; }
+    Splitter *SetStyle(SplitterStyle style) { styleOverride = MoveTemp(style); hasStyleOverride = true; return this; }
+    Splitter *ClearStyleOverride() { hasStyleOverride = false; return this; }
+    const SplitterStyle &GetResolvedStyle() const;
 
     virtual vec2 GetDesiredSize() const override;
 
@@ -39,6 +46,10 @@ class Splitter : public Widget
     virtual Reply OnMouseMove(WidgetGeometry widgetGeometry, PointerEvent& event) override;
 
     virtual Reply OnMouseButtonUp(WidgetGeometry widgetGeometry, PointerEvent &event) override;
+
+    Reply OnMouseLeave(WidgetGeometry widgetGeometry, PointerEvent &event) override;
+
+    virtual void OnMouseCaptureLost() override { isResizing = false; }
 
     int32 GetHandleIndexUnderMouse(vec2 mousePosition, const std::vector<ArrangedWidget> &arrangedChildren);
 
@@ -61,14 +72,17 @@ class Splitter : public Widget
 
     void RemoveChild(Ref<Widget> widget)
     {
-        children.erase(std::find_if(children.begin(), children.end(), [&](const Slot &slot) {
+        auto it = std::find_if(children.begin(), children.end(), [&](const Slot &slot) {
             return slot.widget == widget;
-        }));
+        });
+        if (it != children.end())
+            children.erase(it);
     }
 
     void RemoveChildAt(uint32 index)
     {
-        children.erase(children.begin() + index);
+        if (index < children.size())
+            children.erase(children.begin() + index);
     }
 
     LayoutRule GetLayoutRule() const { return layoutRule; }
@@ -81,8 +95,6 @@ class Splitter : public Widget
   protected:
     float GetAlongAxis(vec2 value) { return (layoutRule == LayoutRule::Horizontal) ? value.x : value.y; }
 
-    static constexpr float splitterHandleSize = 5.0f;
-    static constexpr float hitDetectionHandleSize = 10.0f;
     static constexpr int32 INDEX_NONE = -1;
 
     bool isResizing = false;
@@ -91,6 +103,11 @@ class Splitter : public Widget
     LayoutRule layoutRule;
 
     std::vector<Slot> children;
+
+  private:
+    std::string styleName = "Splitter";
+    SplitterStyle styleOverride;
+    bool hasStyleOverride = false;
 };
 
 }

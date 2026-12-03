@@ -1,0 +1,10 @@
+# 复制为 project.yaml 后打开；创建并保存本地场景，再在文件面板中设为启动场景。
+# 0 表示尚未配置启动场景，原始模型需要先经过编辑器导入。
+name: Sandbox
+startScene: 0
+assetDirectory: assets
+libraryDirectory: library
+scriptAssembly: ""
+windowWidth: 1280
+windowHeight: 720
+graphicsAPI: Vulkan

@@ -1,115 +1,26 @@
 #include "Function/Scene/Components.h"
-#include "Function/Scene/Entity.h"
-#include "Function/Scene/Scene.h"
-#include "Function/Script/ScriptEngine.h"
+#include <cmath>
 
 namespace Zafkiel
 {
-const mat4 &TransformComponent::GetWorldMatrix() const
-{
-    if (worldMatrixDirty)
-    {
-        CalculateWorldMatrix();
-        worldMatrixDirty = false;
-    }
-    return worldMatrix;
-}
-
-mat4 &TransformComponent::GetWorldMatrix()
-{
-    if (worldMatrixDirty)
-    {
-        CalculateWorldMatrix();
-        worldMatrixDirty = false;
-    }
-    return worldMatrix;
-}
-
-void TransformComponent::SetWorldMatrix(const mat4 &matrix)
-{
-    mat4 localMatrix;
-    if (parent)
-    {
-        const mat4 &parentWorldMatrix = parent.GetComponent<TransformComponent>().worldMatrix;
-        localMatrix = glm::inverse(parentWorldMatrix) * matrix;
-    }
-    else
-    {
-        localMatrix = matrix;
-    }
-    Maths::DecomposeTransform(localMatrix, position, rotation, scale);
-    MarkDirty();
-}
-
-vec3 TransformComponent::GetWorldPosition() const
-{
-    vec3 worldPosition;
-    quat worldRotation;
-    vec3 worldScale;
-    Maths::DecomposeTransform(GetWorldMatrix(), worldPosition, worldRotation, worldScale);
-    return worldPosition;
-}
-quat TransformComponent::GetWorldRotation() const
-{
-    vec3 worldPosition;
-    quat worldRotation;
-    vec3 worldScale;
-    Maths::DecomposeTransform(GetWorldMatrix(), worldPosition, worldRotation, worldScale);
-    return worldRotation;
-}
-vec3 TransformComponent::GetWorldScale() const
-{
-    vec3 worldPosition;
-    quat worldRotation;
-    vec3 worldScale;
-    Maths::DecomposeTransform(GetWorldMatrix(), worldPosition, worldRotation, worldScale);
-    return worldScale;
-}
-
 void TransformComponent::SetLocalMatrix(const mat4 &matrix)
 {
     Maths::DecomposeTransform(matrix, position, rotation, scale);
-    MarkDirty();
 }
 
 void TransformComponent::SetPosition(const vec3 &newPosition)
 {
     position = newPosition;
-    MarkDirty();
 }
 
 void TransformComponent::SetRotation(const quat &newRotation)
 {
     rotation = newRotation;
-    MarkDirty();
 }
 
 void TransformComponent::SetScale(const vec3 &newScale)
 {
     scale = newScale;
-    MarkDirty();
-}
-
-void TransformComponent::MarkDirty()
-{
-    worldMatrixDirty = true;
-    for (auto child : children)
-    {
-        child.GetComponent<TransformComponent>().MarkDirty();
-    }
-}
-
-void TransformComponent::CalculateWorldMatrix() const
-{
-    if (parent)
-    {
-        auto &parentTransform = parent.GetComponent<TransformComponent>();
-        worldMatrix = parentTransform.GetWorldMatrix() * GetLocalMatrix();
-    }
-    else
-    {
-        worldMatrix = GetLocalMatrix();
-    }
 }
 glm::mat4 TransformComponent::GetLocalMatrix() const
 {
@@ -126,43 +37,15 @@ void Serialization<TransformComponent>::Serialize(const AnyRef instance, AnyRef 
     out.Key("rotation").Value(transform.rotation);
     out.Key("scale").Value(transform.scale);
 
-    if (transform.parent)
-    {
-        out.Key("parent").Value(transform.parent.GetUUID());
-    }
-    if (!transform.children.empty())
-    {
-        out.Key("children").BeginSeq();
-        for (auto child : transform.children)
-        {
-            out.Value(child.GetUUID());
-        }
-        out.EndSeq();
-    }
     out.EndMap();
 }
 
 void Serialization<TransformComponent>::Deserialize(AnyRef instance, AnyRef context, IDeserializer &data)
 {
-    World &world = context.As<World>();
     auto &transform = instance.As<TransformComponent>();
     transform.position = data["position"].As<vec3>();
     transform.rotation = data["rotation"].As<quat>();
     transform.scale = data["scale"].As<vec3>();
-    if (data["parent"])
-    {
-        transform.parent = world.GetEntityByUUID(data["parent"].As<uint64_t>());
-    }
-    if (data["children"])
-    {
-        auto &childrenData = data["children"];
-
-        for (size_t i = 0; i < childrenData.Size(); i++)
-        {
-            UUID childUUID = childrenData[i].As<UUID>();
-            transform.children.push_back(world.GetEntityByUUID(childUUID));
-        }
-    }
 }
 
 void Serialization<LightComponent>::Serialize(const AnyRef instance, AnyRef context, ISerializer &out)
@@ -192,7 +75,7 @@ void Serialization<LightComponent>::Deserialize(AnyRef instance, AnyRef context,
     auto &lightComponent = instance.As<LightComponent>();
     lightComponent.type = data["Type"].As<LightType>();
     lightComponent.color = data["Color"].As<vec3>();
-    lightComponent.intensity = data["intensity"].As<float>();
+    lightComponent.intensity = data["Intensity"].As<float>();
     if (lightComponent.type == LightType::Directional)
     {
         lightComponent.direction = data["Direction"].As<vec3>();
@@ -207,91 +90,80 @@ void Serialization<LightComponent>::Deserialize(AnyRef instance, AnyRef context,
     }
 }
 
-void Serialization<ScriptComponent>::Serialize(const AnyRef instance, AnyRef context, ISerializer &out)
+bool CameraComponent::UpdateCamera(Camera &camera, const mat4 &worldMatrix,
+                                  uint32 viewportWidth, uint32 viewportHeight) const
 {
-    auto &scriptComponent = instance.As<ScriptComponent>();
-    auto &scripts = scriptComponent.scripts;
-    ScriptInstanceMap &scriptInstances = context.As<ScriptInstanceMap>();
-    out.BeginMap();
-    for (auto &scriptName : scripts)
+    const bool validProjection = projectionType == CameraProjectionType::Orthographic
+        ? std::isfinite(orthographicSize) && orthographicSize > 0 &&
+          std::isfinite(orthographicNear) && std::isfinite(orthographicFar) && orthographicNear < orthographicFar
+        : projectionType == CameraProjectionType::Perspective &&
+          std::isfinite(perspectiveFOV) && perspectiveFOV > 0 && perspectiveFOV < 180 &&
+          std::isfinite(perspectiveNear) && std::isfinite(perspectiveFar) &&
+          perspectiveNear > 0 && perspectiveNear < perspectiveFar;
+    if (!validProjection)
     {
-        out.Key(scriptName);
-        out.BeginMap();
-        auto scriptInstance = scriptInstances[scriptName];
-        if (!scriptInstance)
-        {
-            out.Key("Error").Value("Script instance not found");
-            out.EndMap();
-            continue;
-        }
-        for (const auto &[fieldName, field] : scriptInstance->GetScriptClass()->GetFields())
-        {
-            out.Key(fieldName);
-            switch (field.type)
-            {
-                using enum ScriptFieldType;
-            case Float: out.Value(scriptInstance->GetFieldValue<float>(fieldName)); break;
-            case Double: out.Value(scriptInstance->GetFieldValue<double>(fieldName)); break;
-            case Char: out.Value(scriptInstance->GetFieldValue<char>(fieldName)); break;
-            case Int16: out.Value(scriptInstance->GetFieldValue<int16_t>(fieldName)); break;
-            case Int32: out.Value(scriptInstance->GetFieldValue<int32_t>(fieldName)); break;
-            case Int64: out.Value(scriptInstance->GetFieldValue<int64_t>(fieldName)); break;
-            case UInt8: out.Value(scriptInstance->GetFieldValue<uint8>(fieldName)); break;
-            case UInt16: out.Value(scriptInstance->GetFieldValue<uint16_t>(fieldName)); break;
-            case UInt32: out.Value(scriptInstance->GetFieldValue<uint32>(fieldName)); break;
-            case UInt64: out.Value(scriptInstance->GetFieldValue<uint64_t>(fieldName)); break;
-            case Bool: out.Value(scriptInstance->GetFieldValue<bool>(fieldName)); break;
-            case Vector2: out.Value(scriptInstance->GetFieldValue<vec2>(fieldName)); break;
-            case Vector3: out.Value(scriptInstance->GetFieldValue<vec3>(fieldName)); break;
-            case Vector4: out.Value(scriptInstance->GetFieldValue<vec4>(fieldName)); break;
-            case Entity: out.Value(scriptInstance->GetFieldValue<uint64_t>(fieldName)); break;
-            default:
-                break;
-            }
-        }
-        out.EndMap();
+        Log::Error("Invalid CameraComponent projection settings");
+        return false;
     }
+    for (uint32 column = 0; column < 4; ++column)
+        for (uint32 row = 0; row < 4; ++row)
+            if (!std::isfinite(worldMatrix[column][row]))
+            {
+                Log::Error("Camera world transform must be finite");
+                return false;
+            }
+    const glm::vec3 forward = -glm::vec3(worldMatrix[2]), up = glm::vec3(worldMatrix[1]);
+    const float forwardLength = glm::length(forward), upLength = glm::length(up);
+    if (!std::isfinite(forwardLength) || !std::isfinite(upLength) || forwardLength < 1e-6f || upLength < 1e-6f ||
+        glm::length(glm::cross(forward / forwardLength, up / upLength)) < 1e-6f ||
+        std::abs(worldMatrix[0][3]) > 1e-6f || std::abs(worldMatrix[1][3]) > 1e-6f ||
+        std::abs(worldMatrix[2][3]) > 1e-6f || std::abs(worldMatrix[3][3] - 1) > 1e-6f)
+    {
+        Log::Error("Cannot derive camera orientation from this world transform");
+        return false;
+    }
+    // 全部校验通过后才修改目标 Camera，失败时保留上一份有效状态。
+    camera.SetPosition(vec3(worldMatrix[3]));
+    camera.SetLookAtDir(vec3(forward / forwardLength), vec3(up / upLength));
+    if (viewportWidth && viewportHeight)
+    {
+        if (projectionType == CameraProjectionType::Perspective)
+            camera.SetPerspective(perspectiveFOV, perspectiveNear, perspectiveFar);
+        else
+            camera.SetOrthographic(orthographicSize, orthographicNear, orthographicFar);
+    }
+    camera.SetViewportSize(viewportWidth, viewportHeight);
+    return true;
+}
+
+void Serialization<CameraComponent>::Serialize(const AnyRef instance, AnyRef context, ISerializer &out)
+{
+    const auto &camera = instance.As<CameraComponent>();
+    out.BeginMap();
+    out.Key("projectionType").Value(camera.projectionType);
+    out.Key("orthographicSize").Value(camera.orthographicSize);
+    out.Key("orthographicNear").Value(camera.orthographicNear);
+    out.Key("orthographicFar").Value(camera.orthographicFar);
+    out.Key("perspectiveFOV").Value(camera.perspectiveFOV);
+    out.Key("perspectiveNear").Value(camera.perspectiveNear);
+    out.Key("perspectiveFar").Value(camera.perspectiveFar);
+    out.Key("isMainCamera").Value(camera.isMainCamera);
     out.EndMap();
 }
 
-void Serialization<ScriptComponent>::Deserialize(AnyRef instance, AnyRef context, IDeserializer &data)
+void Serialization<CameraComponent>::Deserialize(AnyRef instance, AnyRef context, IDeserializer &data)
 {
-    auto &scriptComponent = instance.As<ScriptComponent>();
-    auto &entity = context.As<Entity>();
-    scriptComponent.entityUUID = entity.GetUUID();
-
-    for (auto &item : data.MapItems())
-    {
-        std::string scriptName = item.first.As<std::string>();
-        auto &scriptInstanceNode = data[scriptName];
-        scriptComponent.scripts.push_back(scriptName);
-        auto scriptInstance = ScriptEngine::AddScriptInstance(entity.GetUUID(), scriptName);
-        for (auto &[fieldName, field] : scriptInstance->GetScriptClass()->GetFields())
-        {
-            if (!scriptInstanceNode[fieldName]) continue;
-            auto &fieldNode = scriptInstanceNode[fieldName];
-            switch (field.type)
-            {
-                using enum ScriptFieldType;
-            case Float: scriptInstance->SetFieldValue<float>(fieldName, fieldNode.As<float>()); break;
-            case Double: scriptInstance->SetFieldValue<double>(fieldName, fieldNode.As<double>()); break;
-            case Char: scriptInstance->SetFieldValue<char>(fieldName, fieldNode.As<char>()); break;
-            case Int16: scriptInstance->SetFieldValue<int16_t>(fieldName, fieldNode.As<int16_t>()); break;
-            case Int32: scriptInstance->SetFieldValue<int32_t>(fieldName, fieldNode.As<int32_t>()); break;
-            case Int64: scriptInstance->SetFieldValue<int64_t>(fieldName, fieldNode.As<int64_t>()); break;
-            case UInt8: scriptInstance->SetFieldValue<uint8>(fieldName, fieldNode.As<uint8>()); break;
-            case UInt16: scriptInstance->SetFieldValue<uint16_t>(fieldName, fieldNode.As<uint16_t>()); break;
-            case UInt32: scriptInstance->SetFieldValue<uint32>(fieldName, fieldNode.As<uint32>()); break;
-            case UInt64: scriptInstance->SetFieldValue<uint64_t>(fieldName, fieldNode.As<uint64_t>()); break;
-            case Bool: scriptInstance->SetFieldValue<bool>(fieldName, fieldNode.As<bool>()); break;
-            case Vector2: scriptInstance->SetFieldValue<vec2>(fieldName, fieldNode.As<vec2>()); break;
-            case Vector3: scriptInstance->SetFieldValue<vec3>(fieldName, fieldNode.As<vec3>()); break;
-            case Vector4: scriptInstance->SetFieldValue<vec4>(fieldName, fieldNode.As<vec4>()); break;
-            case Entity: scriptInstance->SetFieldValue<uint64_t>(fieldName, fieldNode.As<uint64_t>()); break;
-            default:
-                break;
-            }
-        }
-    }
+    auto &camera = instance.As<CameraComponent>();
+    camera = {};
+    // 新字段缺失时保留组件默认值，允许旧场景或手写的最小相机配置继续加载。
+    if (data["projectionType"]) camera.projectionType = data["projectionType"].As<CameraProjectionType>();
+    if (data["orthographicSize"]) camera.orthographicSize = data["orthographicSize"].As<float>();
+    if (data["orthographicNear"]) camera.orthographicNear = data["orthographicNear"].As<float>();
+    if (data["orthographicFar"]) camera.orthographicFar = data["orthographicFar"].As<float>();
+    if (data["perspectiveFOV"]) camera.perspectiveFOV = data["perspectiveFOV"].As<float>();
+    if (data["perspectiveNear"]) camera.perspectiveNear = data["perspectiveNear"].As<float>();
+    if (data["perspectiveFar"]) camera.perspectiveFar = data["perspectiveFar"].As<float>();
+    if (data["isMainCamera"]) camera.isMainCamera = data["isMainCamera"].As<bool>();
 }
+
 }

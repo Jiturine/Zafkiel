@@ -8,13 +8,15 @@ namespace Zafkiel
 {
 
 OpenGLShader::OpenGLShader(Buffer code, ShaderType shaderType, ShaderResourceTable &shaderResourceTable)
-    : SRT(shaderResourceTable)
+    : SRT(shaderResourceTable), handle(0)
 {
     GLenum glShaderType = shaderType == ShaderType::Vertex ? GL_VERTEX_SHADER :
                           shaderType == ShaderType::Fragment ? GL_FRAGMENT_SHADER :
-                                                               GL_GEOMETRY_SHADER;
+                          shaderType == ShaderType::Geometry ? GL_GEOMETRY_SHADER :
+                                                              GL_COMPUTE_SHADER;
 
     handle = glCreateShader(glShaderType);
+    if (handle == 0) Log::Fatal("Failed to create an OpenGL shader");
 
     glShaderBinary(1, &handle, GL_SHADER_BINARY_FORMAT_SPIR_V, code.Data<uint8>(), code.Size<uint8>());
 
@@ -38,12 +40,15 @@ OpenGLShader::OpenGLShader(Buffer code, ShaderType shaderType, ShaderResourceTab
             Log::Error("SPIR-V shader specialization failed (no error log available)");
         }
         glDeleteShader(handle);
+        handle = 0;
+        Log::Fatal("SPIR-V shader specialization failed");
     }
 }
 
 OpenGLShader::~OpenGLShader()
 {
-    glDeleteShader(handle);
+    if (handle != 0)
+        glDeleteShader(handle);
 }
 
 OpenGLVertexShader::OpenGLVertexShader(Buffer code, Scope<ShaderResourceTable> SRT)
@@ -53,8 +58,13 @@ OpenGLVertexShader::OpenGLVertexShader(Buffer code, Scope<ShaderResourceTable> S
     spirv_cross::Compiler compiler(code.Data<uint32>(), code.Size<uint32>());
     spirv_cross::ShaderResources resources = compiler.get_shader_resources();
 
+    auto inputs = resources.stage_inputs;
+    std::ranges::sort(inputs, {}, [&](const auto &input)
+    {
+        return compiler.get_decoration(input.id, spv::DecorationLocation);
+    });
     uint32 offset = 0;
-    for (const auto &input : resources.stage_inputs)
+    for (const auto &input : inputs)
     {
         auto &type = compiler.get_type(input.type_id);
         auto dataType = SPIRTypeToShaderDataType(type)->GetKind();

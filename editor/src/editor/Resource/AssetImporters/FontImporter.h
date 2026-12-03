@@ -1,5 +1,5 @@
 #pragma once
-#include "editor/Resource/EditorAsset.h"
+#include "Resource/FileAssetMetadata.h"
 
 namespace Zafkiel 
 {
@@ -7,7 +7,7 @@ namespace Zafkiel
 class FontImporter
 {
   public:
-    Ref<EditorAssetMetadata> Import(const Path &assetPath);
+    Ref<FileAssetMetadata> Import(const Path &assetPath);
 };
 
 }

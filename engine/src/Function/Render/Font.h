@@ -2,6 +2,7 @@
 #include "Function/RHI/RHIResources.h"
 #include "Platform/Filesystem/Filesystem.h"
 #include "Resource/FontAsset.h"
+#include "Function/Render/TextureAtlasAllocator.h"
 
 namespace Zafkiel 
 {
@@ -11,7 +12,11 @@ class Font : public RefCounted
   public:
     Font(const Path &path);
 
-    RHITexture *GetFontAtlasTexture(uint32 index) { return fontAtlasTextures[index].get(); }
+    RHITexture *GetFontAtlasTexture(uint32 index) { return index < atlasPages.size() ? atlasPages[index].texture.get() : nullptr; }
+
+    bool EnsureGlyphs(std::string_view text);
+
+    static bool SupportsCharacter(const Path &path, char32 codepoint);
 
     const GlyphData *GetGlyphData(char32 ch) const;
 
@@ -24,8 +29,26 @@ class Font : public RefCounted
     float GetAscender() const { return ascender; }
     float GetDescender() const { return descender; }
 
+    uint64 GetRevision() const { return revision; }
+
   private:
-    std::vector<Ref<RHITexture>> fontAtlasTextures;
+    bool AddGlyphs(const std::vector<char32> &codepoints);
+
+    struct AtlasPage
+    {
+        Ref<RHITexture> texture;
+        ShelfTextureAtlasAllocator allocator;
+    };
+
+    std::pair<uint32, ivec2> AllocateAtlasRegion(uint32 width, uint32 height);
+
+    uint32 CreateAtlasPage();
+
+    static constexpr uint32 atlasPageSize = 1024;
+
+    Path path;
+
+    std::vector<AtlasPage> atlasPages;
 
     std::unordered_map<char32, GlyphData> glyphDatas;
 
@@ -37,6 +60,12 @@ class Font : public RefCounted
 
     float ascender = 0.0f;
     float descender = 0.0f;
+
+    std::set<char32> requestedCodepoints;
+
+    std::set<char32> unavailableCodepoints;
+
+    uint64 revision = 0;
 };
 
 }

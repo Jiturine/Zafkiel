@@ -76,6 +76,22 @@ CX_CXXAccessSpecifier Cursor::GetAccessSpecifier() const
     return clang_getCXXAccessSpecifier(handle);
 }
 
+bool Cursor::IsFieldUsingDeclaration() const
+{
+    if (GetKind() != CXCursor_UsingDeclaration) return false;
+    bool field = false;
+    clang_visitChildren(handle, [](CXCursor child, CXCursor, CXClientData data) {
+        if (clang_getCursorKind(child) == CXCursor_OverloadedDeclRef)
+            for (unsigned i = 0; i < clang_getNumOverloadedDecls(child); ++i)
+                // GLM 的匿名 union 成员以 IndirectFieldDecl 暴露，libclang 将其归为 UnexposedDecl。
+                if (const auto kind = clang_getCursorKind(clang_getOverloadedDecl(child, i));
+                    kind == CXCursor_FieldDecl || kind == CXCursor_UnexposedDecl)
+                    *static_cast<bool *>(data) = true;
+        return CXChildVisit_Continue;
+    }, &field);
+    return field;
+}
+
 std::string Cursor::GetKindName() const
 {
     return ToString(clang_getCursorKindSpelling(clang_getCursorKind(handle)));

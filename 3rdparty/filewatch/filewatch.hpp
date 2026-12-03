@@ -725,19 +725,22 @@ namespace filewatch {
             }
 #elif _WIN32
             static StringType absolute_path_of(const StringType& path) {
-                  constexpr size_t size = IsWChar<C>::value? MAX_PATH : 32767 * sizeof(wchar_t);
-                  char buf[size];
+                  constexpr DWORD size = 32768;
+                  C buf[size];
 
                   DWORD length = IsWChar<C>::value? 
                         GetFullPathNameW((LPCWSTR)path.c_str(), 
-                              size / sizeof(TCHAR),
+                              size,
                               (LPWSTR)buf,
                               nullptr) : 
                         GetFullPathNameA((LPCSTR)path.c_str(), 
-                              size / sizeof(TCHAR),
-                              buf,
+                              size,
+                              (LPSTR)buf,
                               nullptr);
-                  return StringType{(C*)buf, length};
+                  if (length == 0 || length >= size) {
+                        throw std::runtime_error("Unable to resolve watched directory path");
+                  }
+                  return StringType{buf, length};
             }
 #endif
 

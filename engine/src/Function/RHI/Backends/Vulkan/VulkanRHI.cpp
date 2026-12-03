@@ -10,14 +10,58 @@
 
 #include "Platform/PlatformWindow/PlatformWindow.h"
 
-#include <imgui_impl_vulkan.h>
 #include <SDL3/SDL_vulkan.h>
 
 namespace Zafkiel 
 {
+namespace
+{
+PFN_vkGetInstanceProcAddr GetSDLVulkanLoader()
+{
+    auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+    if (!proc) Log::Fatal("SDL Vulkan loader is unavailable: {}", SDL_GetError());
+    return proc;
+}
+
+bool HasName(const auto &properties, const char *requiredName)
+{
+    return std::ranges::any_of(properties, [requiredName](const auto &property)
+    {
+        return std::strcmp(property.extensionName, requiredName) == 0;
+    });
+}
+
+bool HasLayer(const std::vector<vk::LayerProperties> &properties, const char *requiredName)
+{
+    return std::ranges::any_of(properties, [requiredName](const vk::LayerProperties &property)
+    {
+        return std::strcmp(property.layerName, requiredName) == 0;
+    });
+}
+
+bool IsSuitableDevice(const vk::raii::PhysicalDevice &physicalDevice)
+{
+    const auto extensions = physicalDevice.enumerateDeviceExtensionProperties();
+    if (!HasName(extensions, vk::KHRSwapchainExtensionName) ||
+        !HasName(extensions, vk::EXTSwapchainMaintenance1ExtensionName))
+        return false;
+
+    const auto features = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2,
+        vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT>();
+    if (!features.get<vk::PhysicalDeviceVulkan12Features>().timelineSemaphore ||
+        !features.get<vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT>().swapchainMaintenance1)
+        return false;
+
+    return std::ranges::any_of(physicalDevice.getQueueFamilyProperties(), [](const vk::QueueFamilyProperties &queue)
+    {
+        return static_cast<bool>(queue.queueFlags & vk::QueueFlagBits::eGraphics);
+    });
+}
+}
 
 VulkanRHI::VulkanRHI()
-    : instance(nullptr)
+    // SDL 的 surface 与 RHI 共用同一加载器，不能再独立 dlopen 另一个版本的 libvulkan。
+    : context(GetSDLVulkanLoader()), instance(nullptr)
 {
     // 创建 vk::Instance
     vk::InstanceCreateInfo createInfo;
@@ -26,8 +70,10 @@ VulkanRHI::VulkanRHI()
 
     createInfo.setPApplicationInfo(&appInfo);
 
-    uint32 extensionCount;
+    uint32 extensionCount = 0;
     const char *const *extensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
+    if (!extensions || extensionCount == 0)
+        Log::Fatal("{}", std::format("SDL did not provide Vulkan instance extensions: {}", SDL_GetError()));
 
     std::vector<const char *> fullExtensions;
     
@@ -37,7 +83,17 @@ VulkanRHI::VulkanRHI()
     fullExtensions.push_back(vk::EXTSurfaceMaintenance1ExtensionName);     // 
     fullExtensions.push_back(vk::KHRGetSurfaceCapabilities2ExtensionName); // swapchain 同步扩展 
 
-    std::vector<const char *> layers = {"VK_LAYER_KHRONOS_validation"};
+    const auto availableExtensions = context.enumerateInstanceExtensionProperties();
+    for (const char *extension : fullExtensions)
+        if (!HasName(availableExtensions, extension))
+            Log::Fatal("{}", std::format("Required Vulkan instance extension is unavailable: {}", extension));
+
+    std::vector<const char *> layers;
+    constexpr const char *validationLayer = "VK_LAYER_KHRONOS_validation";
+    if (HasLayer(context.enumerateInstanceLayerProperties(), validationLayer))
+        layers.push_back(validationLayer);
+    else
+        Log::Warn("Vulkan validation layer is unavailable; continuing without it");
     createInfo.setPpEnabledLayerNames(layers.data())
               .setEnabledLayerCount(layers.size())
               .setEnabledExtensionCount(fullExtensions.size())
@@ -47,13 +103,39 @@ VulkanRHI::VulkanRHI()
 
     // 选择物理设备
     auto physicalDevices = instance.enumeratePhysicalDevices();
-        
-    device = CreateScope<VulkanDevice>(physicalDevices[0], *this);
+    if (physicalDevices.empty()) Log::Fatal("No Vulkan physical device is available");
+
+    auto selected = std::ranges::find_if(physicalDevices, [](const vk::raii::PhysicalDevice &candidate)
+    {
+        return IsSuitableDevice(candidate) &&
+               candidate.getProperties().deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
+    });
+    if (selected == physicalDevices.end())
+        selected = std::ranges::find_if(physicalDevices, IsSuitableDevice);
+    if (selected == physicalDevices.end())
+        Log::Fatal("No Vulkan device satisfies Zafkiel's queue, swapchain and timeline requirements");
+
+    device = CreateScope<VulkanDevice>(MoveTemp(*selected));
 }
 
 void VulkanRHI::WaitIdle()
 {
     device->GetHandle().waitIdle();
+}
+
+RHISubmissionId VulkanRHI::GetLastSubmittedSubmission() const
+{
+    return device->GetGraphicsQueue().GetLastSubmittedSubmission();
+}
+
+RHISubmissionId VulkanRHI::GetCompletedSubmission() const
+{
+    return device->GetGraphicsQueue().GetCompletedSubmission();
+}
+
+void VulkanRHI::WaitForSubmission(RHISubmissionId submission)
+{
+    device->GetGraphicsQueue().WaitForSubmission(submission);
 }
 
 Ref<RHIBuffer> VulkanRHI::CreateBuffer(RHICommandList &RHICmdList, const RHIBufferDesc &desc, const void *data) 
@@ -66,16 +148,26 @@ Ref<RHITexture> VulkanRHI::CreateTexture(RHICommandList &RHICmdList, const RHITe
     return CreateRef<VulkanTexture>(desc, RHICmdList, *device.get(), data);
 }
 
+Ref<RHITexture> VulkanRHI::CreateTextureView(RHITexture *texture, const RHITextureViewDesc &desc)
+{
+    return CreateRef<VulkanTextureView>(static_cast<VulkanTexture *>(texture), desc, *device);
+}
+
 Ref<RHIGraphicsPipeline> VulkanRHI::CreateGraphicsPipeline(const RHIGraphicsPipelineDesc &desc) 
 {
     return CreateRef<VulkanGraphicsPipeline>(desc, *device.get());
 }
 
+Ref<RHIComputePipeline> VulkanRHI::CreateComputePipeline(const RHIComputePipelineDesc &desc)
+{
+    return CreateRef<VulkanComputePipeline>(desc, *device);
+}
+
 Ref<RHIVertexShader> VulkanRHI::CreateVertexShader(const Path &path)
 {
-    std::string source = FileSystem::ReadText(path);
+    std::string source = FileSystem::ReadText(FileSystem::ResolveEngineAssetPath(path));
 
-    GlslCompiler compiler(path.parent_path());
+    GlslCompiler compiler(FileSystem::ResolveEngineAssetPath(path).parent_path());
 
     ScopedBuffer code = compiler.Compile(source, GraphicsAPI::Vulkan, ShaderType::Vertex, path.filename().stem().string());
 
@@ -84,13 +176,23 @@ Ref<RHIVertexShader> VulkanRHI::CreateVertexShader(const Path &path)
 
 Ref<RHIFragmentShader> VulkanRHI::CreateFragmentShader(const Path &path)
 {
-    std::string source = FileSystem::ReadText(path);
+    std::string source = FileSystem::ReadText(FileSystem::ResolveEngineAssetPath(path));
 
-    GlslCompiler compiler(path.parent_path());
+    GlslCompiler compiler(FileSystem::ResolveEngineAssetPath(path).parent_path());
 
     ScopedBuffer code = compiler.Compile(source, GraphicsAPI::Vulkan, ShaderType::Fragment, path.filename().stem().string());
 
     return device->GetShaderRegistry().CreateShader<VulkanFragmentShader>(code, *device.get(), compiler.GetReflection());
+}
+
+Ref<RHIComputeShader> VulkanRHI::CreateComputeShader(const Path &path)
+{
+    const std::string source = FileSystem::ReadText(FileSystem::ResolveEngineAssetPath(path));
+    GlslCompiler compiler(FileSystem::ResolveEngineAssetPath(path).parent_path());
+    ScopedBuffer code = compiler.Compile(
+        source, GraphicsAPI::Vulkan, ShaderType::Compute, path.filename().stem().string());
+    return device->GetShaderRegistry().CreateShader<VulkanComputeShader>(
+        code, *device, compiler.GetReflection());
 }
 
 Ref<RHIViewport> VulkanRHI::CreateViewport(PlatformWindow *window) 
@@ -103,31 +205,6 @@ Ref<DynamicUniformBufferContent> VulkanRHI::CreateDynamicUniformBufferContent(ui
     uint32 alignment = device->GetMinUniformBufferOffsetAlignment();
 
     return CreateRef<DynamicUniformBufferContent>(maxSize, uniformBlock, alignment);
-}
-
-ImTextureRef VulkanRHI::RegisterImGuiTexture(RHITexture *texture) 
-{
-    device->GetHandle().waitIdle();
-
-    auto vkTexture = static_cast<VulkanTexture *>(texture);
-
-    auto descriptorSet = ImGui_ImplVulkan_AddTexture(*vkTexture->GetSampler(), *vkTexture->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-    registeredImGuiTextures[texture] = descriptorSet;
-    
-    return descriptorSet;
-}
-
-void VulkanRHI::UnregisterImGuiTexture(RHITexture *texture) 
-{
-    auto vkTexture = static_cast<VulkanTexture *>(texture);
-    
-    // ImGui_ImplVulkan_RemoveTexture 会导致vkFreeDescriptorSets的validation Error
-    // pDescriptorSets[0] can't be called on VkDescriptorSet 0x970000000097 that is currently in use by VkCommandBuffer 0x7fffe998b140
-    // 因此必须waitIdle
-    GlobalRHICmdList->SubmitAndWaitIdle();
-
-    ImGui_ImplVulkan_RemoveTexture(registeredImGuiTextures[texture]);
 }
 
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "editor/Project/Project.h"
+#include "Core/Project/Project.h"
 
 namespace Zafkiel 
 {
@@ -20,13 +20,12 @@ class ProjectManager final
     }
     static ProjectManager &Instance() { return *instance; }
     
-    static Ref<Project> CreateProject(const ProjectConfig &config) { return instance->CreateProjectImpl(config); }
+    static Ref<Project> OpenProject(const Path &path);
     
     static Ref<Project> GetCurrentProject() { return instance->currentProject; }
+    static void SetCurrentProject(Ref<Project> project) { instance->currentProject = MoveTemp(project); }
     
   private:
-    Ref<Project> CreateProjectImpl(const ProjectConfig &config);
-    
     Ref<Project> currentProject;
 
     inline static ProjectManager *instance = nullptr;

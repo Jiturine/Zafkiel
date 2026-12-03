@@ -74,14 +74,40 @@ class Signal {
     }
 
     template <typename... TArgs>
-    void Emit(TArgs&&... args)
+    void Emit(TArgs... args)
     {
         for (auto& s : slots)
-            s(std::forward<TArgs>(args)...);
+            s(args...);
     }
 
   private:
     std::vector<Slot> slots;
+};
+
+template <typename FuncType>
+class Delegate
+{
+  public:
+    Delegate() = default;
+
+    template <typename Callable>
+    requires std::constructible_from<std::function<FuncType>, Callable>
+    Delegate(Callable &&func)
+        : func(std::forward<Callable>(func)) {}
+
+    bool IsBound()
+    {
+        return func != nullptr;
+    }
+
+    template <typename... Args>
+    auto Execute(Args&&... args)
+    {
+        return func(std::forward<Args>(args)...);
+    }
+
+  private:
+    std::function<FuncType> func;
 };
 
 template <typename T, bool managed>
@@ -108,6 +134,8 @@ class Singleton<T, true>
     void operator=(const T &) = delete;
 
     static T &Instance() { return *instance; }
+
+    static bool IsInitialized() { return instance != nullptr; }
 
   protected:
     inline static T *instance = nullptr;

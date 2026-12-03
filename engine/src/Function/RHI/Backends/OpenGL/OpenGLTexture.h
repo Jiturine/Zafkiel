@@ -16,19 +16,38 @@ OpenGLImageFormat ImageFormatToOpenGLType(ImageFormat format);
 
 class OpenGLRHI;
   
-class OpenGLTexture final : public RHITexture
+// 纹理存储和纹理视图都是可以绑定的 OpenGL 纹理对象。
+class OpenGLTextureBase : public RHITexture
+{
+  public:
+    ~OpenGLTextureBase() override;
+    GLuint GetHandle() const { return handle; }
+
+  protected:
+    OpenGLTextureBase(OpenGLRHI &rhi, const RHITextureDesc &desc)
+        : RHITexture(desc), rhi(rhi) {}
+    OpenGLRHI &rhi;
+    GLuint handle = 0;
+};
+
+// 分配不可变纹理存储；默认视图覆盖全部子资源。
+class OpenGLTexture final : public OpenGLTextureBase
 {
   public:
     OpenGLTexture(OpenGLRHI &rhi, const RHITextureDesc &desc, Buffer data = nullptr);
+};
 
-    ~OpenGLTexture();
+// 只创建 GL 纹理对象名称，实际存储与所属根纹理共享。
+class OpenGLTextureView final : public OpenGLTextureBase
+{
+  public:
+    OpenGLTextureView(OpenGLRHI &rhi, OpenGLTextureBase *owner, const RHITextureViewDesc &desc);
+    RHITexture *GetOwnerTexture() override { return owner->GetOwnerTexture(); }
+    RHITextureSubresourceRange GetSubresourceRange() const override { return subresources; }
 
-    GLuint GetHandle() const { return handle; }
-  
   private:
-    OpenGLRHI &rhi;
-
-    GLuint handle;
+    Ref<OpenGLTextureBase> owner;
+    RHITextureSubresourceRange subresources;
 };
 
 }

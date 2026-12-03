@@ -1,6 +1,5 @@
 #include "Function/UI/SubWindow.h"
 #include "Function/UI/LayoutUtils.h"
-#include "Function/UI/LayoutUtils.h"
 #include "Function/UI/WidgetGeometryList.h"
 #include "Platform/PlatformApplication.h"
 
@@ -100,18 +99,17 @@ CursorType SubWindow::ResizeOrientationToCursorType(ResizeOrientation orientatio
 
 uint32 SubWindow::GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementList &drawElementList, WidgetGeometryList &widgetGeometryList, uint32 layerId) 
 {
-    WidgetGeometry selfGeometry 
-    {
-        .size = size,
-        .position = position, 
-    };
+    WidgetGeometry selfGeometry = GetWindowGeometry();
 
     std::vector<ArrangedWidget> arrangedChildren;
     ArrangeChildren(selfGeometry, arrangedChildren);
 
     persistentState.allocatedGeometry = selfGeometry;
 
-    return content.widget->Draw(arrangedChildren[0].widgetGeometry, drawElementList, widgetGeometryList, this, layerId);
+    if (!content.IsValid() || arrangedChildren.empty())
+        return layerId;
+
+    return content.widget->Draw(arrangedChildren.front().widgetGeometry, drawElementList, widgetGeometryList, this, layerId);
 }
 
 }

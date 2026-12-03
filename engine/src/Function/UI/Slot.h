@@ -65,7 +65,7 @@ class WidgetSlotBase
 class SingleWidgetSlot : public WidgetSlotBase<SingleWidgetSlot>
 {
   public:
-    SizeRule sizeRule;
+    SizeRule sizeRule = SizeRule::Auto;
 
     HorizontalAlignmentRule horizontalAlignmentRule = HorizontalAlignmentRule::Fill;
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <vulkan/vulkan_raii.hpp>
 #include "Function/RHI/RHIResources.h"
+#include "Core/Base/Crc.h"
 
 namespace Zafkiel
 {
@@ -18,6 +19,8 @@ struct VulkanRenderPassCompatibleHashStruct
     uint8 attachmentCount;
     uint8 sampleCount;
     ImageFormat formats[MaxRenderTargets];
+
+    bool operator==(const VulkanRenderPassCompatibleHashStruct &) const = default;
 };
 
 struct VulkanRenderPassFullHashStruct
@@ -29,8 +32,16 @@ struct VulkanRenderPassFullHashStruct
     uint8 attachmentCount;
     uint8 sampleCount;
     ImageFormat formats[MaxRenderTargets];
-    ImageLayout initialLayout[MaxRenderTargets];
-    ImageLayout finalLayout[MaxRenderTargets];
+    RHILoadOp loadOps[MaxRenderTargets];
+    RHIStoreOp storeOps[MaxRenderTargets];
+
+    bool operator==(const VulkanRenderPassFullHashStruct &) const = default;
+};
+
+template <typename T>
+struct VulkanRenderPassKeyHash
+{
+    size_t operator()(const T &value) const { return Crc::MemCrc32(value); }
 };
 
 struct VulkanRenderTargetInfo
@@ -41,21 +52,21 @@ struct VulkanRenderTargetInfo
     // 实际 BeginRenderPass 时使用的
     VulkanRenderTargetInfo(const RHIRenderPassInfo &renderPassInfo);
 
-    uint32 compatibleHash;
-    uint32 fullHash;
+    VulkanRenderPassCompatibleHashStruct compatibleKey;
+    VulkanRenderPassFullHashStruct fullKey;
   
     struct ColorAttachmentInfo
     {
-        ImageLayout initialLayout;
-        ImageLayout finalLayout;
         ImageFormat format;
+        RHILoadOp loadOp;
+        RHIStoreOp storeOp;
     };
   
     struct DepthStencilAttachmentInfo
     {
-        ImageLayout initialLayout;
-        ImageLayout finalLayout;
         ImageFormat format;
+        RHILoadOp loadOp;
+        RHIStoreOp storeOp;
     };
   
     std::vector<ColorAttachmentInfo> colorAttachmentInfos;
@@ -76,6 +87,7 @@ class VulkanRenderPass
 };
 
 class VulkanTexture;
+class VulkanTextureBase;
 
 class VulkanFrameBuffer 
 {
@@ -84,7 +96,7 @@ class VulkanFrameBuffer
   
     bool Matches(const RHIRenderPassInfo &renderPassInfo);
 
-    bool ContainTexture(VulkanTexture *texture) const;
+    bool ContainTexture(VulkanTextureBase *texture) const;
   
     vk::raii::Framebuffer &GetHandle() { return handle; }
   
@@ -94,8 +106,8 @@ class VulkanFrameBuffer
     
   private:
     vk::raii::Framebuffer handle;
-    std::vector<vk::Image> colorAttachments;
-    std::optional<vk::Image> depthStencilAttachment;
+    std::vector<vk::ImageView> colorAttachments;
+    std::optional<vk::ImageView> depthStencilAttachment;
 
     uint32 width;
     uint32 height;
@@ -111,15 +123,21 @@ class VulkanRenderPassManager
 
     VulkanRenderPass *GetOrCreateRenderPass(const VulkanRenderTargetInfo &renderTargetInfo);
 
-    void OnDestroyTexture(VulkanTexture *texture);
+    void OnDestroyTexture(VulkanTextureBase *texture);
+
+    // 交换链重建后，所有引用旧图像视图的帧缓冲都会失效。
+    // 清空全部帧缓冲变体虽然偏保守，但重建并不频繁，也能确保销毁顺序明确。
+    void ClearFrameBuffers();
   
   private:
     VulkanDevice &device;
 
-    std::unordered_map<uint32, Scope<VulkanRenderPass>> renderPasses; 
+    std::unordered_map<VulkanRenderPassFullHashStruct, Scope<VulkanRenderPass>,
+                       VulkanRenderPassKeyHash<VulkanRenderPassFullHashStruct>> renderPasses;
   
     using FrameBufferList = std::vector<Scope<VulkanFrameBuffer>>; // 同个RenderTargetLayout的所有FrameBuffer
-    std::unordered_map<uint32, FrameBufferList> frameBuffers;
+    std::unordered_map<VulkanRenderPassCompatibleHashStruct, FrameBufferList,
+                       VulkanRenderPassKeyHash<VulkanRenderPassCompatibleHashStruct>> frameBuffers;
 };
 
 

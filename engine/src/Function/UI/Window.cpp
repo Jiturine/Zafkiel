@@ -13,8 +13,16 @@ void Window::DrawWindow(std::vector<DrawElementList> &lists)
 {
     DrawElementList selfDrawElementList;
     widgetGeometryList.Clear();
+    paintedWidgets.clear();
+    Widget::SetCurrentPaintWindow(this);
 
-    Draw(WidgetGeometry {vec2(width, height), position}, selfDrawElementList, widgetGeometryList, nullptr, 0);
+    const WidgetGeometry rootGeometry{vec2(width, height), position};
+    selfDrawElementList.ResetClipping(ClipRect::FromGeometry(rootGeometry.position, rootGeometry.size));
+    uint32 maxLayerId = Draw(rootGeometry, selfDrawElementList, widgetGeometryList, nullptr, 0);
+    UISystem::Instance().PrepareWindowForDraw(this);
+    if (popupLayer)
+        popupLayer->Draw(rootGeometry, selfDrawElementList, widgetGeometryList, this, maxLayerId + 1);
+    Widget::SetCurrentPaintWindow(nullptr);
     lists.push_back(MoveTemp(selfDrawElementList));
     widgetGeometryList.Sort();
 
@@ -26,10 +34,16 @@ void Window::DrawWindow(std::vector<DrawElementList> &lists)
 
 uint32 Window::GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementList &drawElementList, WidgetGeometryList &widgetGeometryList, uint32 layerId)
 {
+    if (!content.IsValid())
+        return layerId;
+
     std::vector<ArrangedWidget> output;
     ArrangeChildren(allocatedGeometry, output);
 
-    return content.widget->Draw(output[0].widgetGeometry, drawElementList, widgetGeometryList, this, layerId);
+    if (output.empty())
+        return layerId;
+
+    return content.widget->Draw(output.front().widgetGeometry, drawElementList, widgetGeometryList, this, layerId);
 }
 
 void Window::OnWindowResize(uint32 width, uint32 height) 

@@ -19,6 +19,7 @@ enum class [[refl]] MaterialAssetParameterType
 {
     None,
     SampledImage,
+    UInt,
     Vec3, Vec4,
     Mat3, Mat4,
 };
@@ -29,6 +30,9 @@ struct MaterialAssetParameter
 
     MaterialAssetParameter(MaterialAssetParameterType type, AssetHandle assetHandle)
         : type(type), assetHandle(assetHandle) {}
+
+    MaterialAssetParameter(MaterialAssetParameterType type, uint32 uintValue)
+        : type(type), uintValue(uintValue) {}
 
     MaterialAssetParameter(MaterialAssetParameterType type, vec3 vec3Value)
         : type(type), vec3Value(vec3Value) {}
@@ -46,6 +50,7 @@ struct MaterialAssetParameter
     union
     {
         AssetHandle assetHandle;
+        uint32 uintValue;
         vec3 vec3Value;
         vec4 vec4Value;
         mat3 mat3Value;
@@ -72,6 +77,7 @@ class MaterialAsset : public Asset
     std::unordered_map<std::string, MaterialAssetParameter> &GetParameters() { return parameters; }
 
     void SetTexture2D(const std::string &paramName, AssetHandle texture);
+    void SetUInt(const std::string &paramName, uint32 value);
 
   private:
     std::string name;
@@ -80,4 +86,3 @@ class MaterialAsset : public Asset
 };
 
 }
-

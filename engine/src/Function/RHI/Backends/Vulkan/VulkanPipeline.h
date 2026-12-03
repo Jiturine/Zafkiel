@@ -8,6 +8,7 @@ namespace Zafkiel
 class VulkanDevice;
 class VulkanUniformBuffer;
 class VulkanTexture;
+class VulkanTextureBase;
 class VulkanBuffer;
 class VulkanCommandBuffer;
 
@@ -43,11 +44,16 @@ class VulkanPipelineState
 
     void SetUniformBuffer(uint32 set, uint32 binding, VulkanBuffer *uniformBuffer);
 
-    void SetTexture(uint32 set, uint32 binding, VulkanTexture *texture);
+    void SetTexture(uint32 set, uint32 binding, VulkanTextureBase *texture);
+
+    void SetStorageBuffer(uint32 set, uint32 binding, VulkanBuffer *buffer);
+
+    void SetStorageTexture(uint32 set, uint32 binding, VulkanTextureBase *texture);
 
     void ClearResources();
 
-    void UpdateDescriptorSets(const std::vector<vk::DescriptorSet> &descriptorSets);
+    void UpdateDescriptorSets(const std::vector<vk::DescriptorSet> &descriptorSets,
+                              const std::vector<bool> &needsUpdate);
 
     void BindDescriptorSets(VulkanCommandBuffer &commandBuffer);
 
@@ -61,7 +67,7 @@ class VulkanPipelineState
     std::vector<VulkanWriteDescriptorContainer> writeDescriptorContainers;
 
     std::vector<std::vector<std::optional<VulkanBuffer *>>> currentBufferInfos;
-    std::vector<std::vector<std::optional<VulkanTexture *>>> currentImageInfos;
+    std::vector<std::vector<std::optional<VulkanTextureBase *>>> currentImageInfos;
 
     std::vector<uint32> dynamicOffsets;
 
@@ -84,7 +90,7 @@ class VulkanPipelineState
 class VulkanPipeline
 {
   public:
-    VulkanPipeline();
+    explicit VulkanPipeline(PipelineType pipelineType);
 
     vk::raii::PipelineLayout &GetPipelineLayout() { return pipelineLayout; }
 
@@ -93,9 +99,19 @@ class VulkanPipeline
         pipelineState->SetUniformBuffer(set, binding, uniformBuffer);
     }
 
-    void SetTexture(uint32 set, uint32 binding, VulkanTexture *texture)
+    void SetTexture(uint32 set, uint32 binding, VulkanTextureBase *texture)
     {
         pipelineState->SetTexture(set, binding, texture);
+    }
+
+    void SetStorageBuffer(uint32 set, uint32 binding, VulkanBuffer *buffer)
+    {
+        pipelineState->SetStorageBuffer(set, binding, buffer);
+    }
+
+    void SetStorageTexture(uint32 set, uint32 binding, VulkanTextureBase *texture)
+    {
+        pipelineState->SetStorageTexture(set, binding, texture);
     }
 
     void BindDescriptorSets(VulkanCommandBuffer &commandBuffer)
@@ -104,6 +120,8 @@ class VulkanPipeline
     }
 
     vk::raii::Pipeline &GetHandle() { return pipeline; }
+
+    PipelineType GetPipelineType() const { return pipelineType; }
     
   protected:
     std::vector<vk::raii::DescriptorSetLayout> descriptorSetLayouts;
@@ -113,6 +131,8 @@ class VulkanPipeline
     vk::raii::Pipeline pipeline;
 
     Scope<VulkanPipelineState> pipelineState;
+
+    PipelineType pipelineType;
 
 };
 
@@ -136,6 +156,18 @@ class VulkanGraphicsPipeline : public RHIGraphicsPipeline, public VulkanPipeline
 
   private:
     VulkanDevice &device;
+};
+
+class VulkanComputePipeline : public RHIComputePipeline, public VulkanPipeline
+{
+  public:
+    VulkanComputePipeline(const RHIComputePipelineDesc &desc, VulkanDevice &device);
+
+    void SetUniformBuffer(const std::string &name, RHIBuffer *buffer) override;
+    void SetStorageBuffer(const std::string &name, RHIBuffer *buffer) override;
+    void SetTexture(const std::string &name, RHITexture *texture) override;
+    void SetStorageTexture(const std::string &name, RHITexture *texture) override;
+    void ClearResources() override { pipelineState->ClearResources(); }
 };
 
 }

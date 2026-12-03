@@ -1,0 +1,11 @@
+{
+  "name": "zafkiel",
+  "version-string": "0.1.0",
+  "dependencies": [
+    { "name": "freetype", "platform": "windows" },
+    { "name": "icu", "platform": "windows" },
+    { "name": "shaderc", "platform": "windows" },
+    { "name": "spirv-cross", "platform": "windows" },
+    { "name": "vulkan-loader", "platform": "windows" }
+  ]
+}

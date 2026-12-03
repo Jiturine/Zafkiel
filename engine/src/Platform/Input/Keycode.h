@@ -2,7 +2,7 @@
 
 namespace Zafkiel
 {
-enum class Scancode
+enum class Scancode : int32
 {
     Unknown = 0,
     A = 4,
@@ -276,7 +276,45 @@ enum class Scancode
     // COUNT = 512
 };
 
-enum class KeyCode
+enum class KeyModifier : uint16
+{
+    None       = 0x0000u,
+    LeftShift  = 0x0001u,
+    RightShift = 0x0002u,
+    Level5     = 0x0004u,
+    LeftCtrl   = 0x0040u,
+    RightCtrl  = 0x0080u,
+    LeftAlt    = 0x0100u,
+    RightAlt   = 0x0200u,
+    LeftGui    = 0x0400u,
+    RightGui   = 0x0800u,
+    NumLock    = 0x1000u,
+    CapsLock   = 0x2000u,
+    Mode       = 0x4000u,
+    ScrollLock = 0x8000u,
+
+    Ctrl  = 0x00c0u,
+    Shift = 0x0003u,
+    Alt   = 0x0300u,
+    Gui   = 0x0c00u,
+};
+
+constexpr KeyModifier operator|(KeyModifier lhs, KeyModifier rhs)
+{
+    return static_cast<KeyModifier>(static_cast<uint16>(lhs) | static_cast<uint16>(rhs));
+}
+
+constexpr KeyModifier operator&(KeyModifier lhs, KeyModifier rhs)
+{
+    return static_cast<KeyModifier>(static_cast<uint16>(lhs) & static_cast<uint16>(rhs));
+}
+
+constexpr bool HasAnyModifier(KeyModifier value, KeyModifier flags)
+{
+    return (static_cast<uint16>(value) & static_cast<uint16>(flags)) != 0;
+}
+
+enum class KeyCode : uint32
 {
     Unknown = 0x00000000u,            /**< 0 */
     Return = 0x0000000du,             /**< '\r' */

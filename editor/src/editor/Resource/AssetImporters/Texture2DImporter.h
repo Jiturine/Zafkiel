@@ -1,5 +1,5 @@
 #pragma once
-#include "editor/Resource/EditorAsset.h"
+#include "Resource/FileAssetMetadata.h"
 
 namespace Zafkiel 
 {
@@ -7,10 +7,10 @@ namespace Zafkiel
 class Texture2DImporter final
 {
   public:
-    Ref<EditorAssetMetadata> Import(const Path &assetPath, ImageFormat format)
+    Ref<FileAssetMetadata> Import(const Path &assetPath, ImageFormat format)
     {
         AssetHandle handle;
-        auto metadata = CreateRef<EditorAssetMetadata>(handle, AssetType::Texture2D, assetPath);
+        auto metadata = CreateRef<FileAssetMetadata>(handle, AssetType::Texture2D, assetPath);
         metadata->detail.As<Texture2DMetadata>().format = format;
         return metadata;
     }

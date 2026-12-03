@@ -15,6 +15,8 @@ class TaskGraph : public Singleton<TaskGraph, true>
 
     void EnqueueTask(NamedThreadType type, Task &&task);
 
+    void ProcessGameThreadTasks();
+
   private:
     void StartNamedThread(NamedThreadType type);
     void StopNamedThread(NamedThreadType type);

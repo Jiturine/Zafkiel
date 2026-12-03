@@ -1,0 +1,9 @@
+Lantern 原始 glTF 测试模型
+
+来源：https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Lantern
+授权：Creative Commons Zero v1.0 Universal（CC0-1.0）
+授权文本：https://creativecommons.org/publicdomain/zero/1.0/legalcode
+原始版本：Copyright 2017 Microsoft，sbtron。
+
+本目录只保存 glTF、几何数据及其配套原始贴图，未改动模型内容。
+编辑器导入时产生的 *_generated 目录和 .meta 文件不会提交到仓库。

@@ -13,7 +13,7 @@ class Input
     static bool IsMouseButtonDown(MouseButton button);
     static bool IsMouseButtonReleased(MouseButton button);
     static bool IsMouseButtonPressed(MouseButton button);
-    static void ProcessEvent(SDL_Event &e); // 未实际调用！
+    static void ProcessEvent(SDL_Event &e);
     static void ClearState();
 
   private:

@@ -1,4 +1,5 @@
 #include "Function/RHI/Backends/Vulkan/VulkanPipeline.h"
+#include "Function/RHI/RHICommandList.h"
 #include "Function/RHI/Backends/Vulkan/VulkanDevice.h"
 #include "Function/RHI/Backends/Vulkan/VulkanShader.h"
 #include "Function/RHI/Backends/Vulkan/VulkanTexture.h"
@@ -15,8 +16,7 @@ vk::PipelineBindPoint PipelineTypeToVulkanBindPoint(PipelineType type)
     case Graphics: return vk::PipelineBindPoint::eGraphics;
     case Compute: return vk::PipelineBindPoint::eCompute;
     default:
-        Log::Error("Unsupported Pipeline Type!");
-        return vk::PipelineBindPoint::eGraphics;
+        { Log::Error("Unsupported Vulkan pipeline type"); return vk::PipelineBindPoint::eGraphics; }
     }
 }
 
@@ -32,8 +32,7 @@ vk::PrimitiveTopology PrimitiveTopologyToVulkanType(PrimitiveTopology type)
 	case TriangleStrip: return vk::PrimitiveTopology::eTriangleStrip;
 	case TriangleFan: return vk::PrimitiveTopology::eTriangleFan;
     default:
-        Log::Error("Unknown Primitive Topology!");
-        return vk::PrimitiveTopology::ePointList;
+        { Log::Error("Unknown Vulkan primitive topology"); return vk::PrimitiveTopology::ePointList; }
     }
 }
 
@@ -46,7 +45,7 @@ vk::CullModeFlagBits CullModeToVulkanType(CullMode mode)
     case Back: return vk::CullModeFlagBits::eBack;
     case FrontAndBack: return vk::CullModeFlagBits::eFrontAndBack;
     case None: return vk::CullModeFlagBits::eNone;
-    default: return vk::CullModeFlagBits::eNone;
+    default: Log::Fatal("Unknown Vulkan cull mode");
     }
 }
 
@@ -57,7 +56,7 @@ vk::FrontFace FrontFaceToVulkanType(FrontFace type)
         using enum FrontFace;
     case CounterClockWise: return vk::FrontFace::eCounterClockwise;
     case ClockWise: return vk::FrontFace::eClockwise;
-    default: return vk::FrontFace::eCounterClockwise;
+    default: Log::Fatal("Unknown Vulkan front face");
     }
 }
 
@@ -69,19 +68,26 @@ vk::PolygonMode PolygonModeToVulkanType(PolygonMode mode)
         using enum PolygonMode;
     case Fill: return vk::PolygonMode::eFill;
     case Wireframe: return vk::PolygonMode::eLine;
-    default: return vk::PolygonMode::eFill;
+    default: Log::Fatal("Unknown Vulkan polygon mode");
     }
 }
 
 
-VulkanPipeline::VulkanPipeline()
-    : pipelineLayout(nullptr), pipeline(nullptr) 
+VulkanPipeline::VulkanPipeline(PipelineType pipelineType)
+    : pipelineLayout(nullptr), pipeline(nullptr), pipelineType(pipelineType)
 {
 }
 
 VulkanGraphicsPipeline::VulkanGraphicsPipeline(const RHIGraphicsPipelineDesc &desc, VulkanDevice &device)
-    : RHIGraphicsPipeline(desc), device(device)
+    : RHIGraphicsPipeline(desc), VulkanPipeline(PipelineType::Graphics), device(device)
 {
+    if (desc.shaders.size() <= ShaderStage::Fragment || !desc.shaders[ShaderStage::Vertex] ||
+        !desc.shaders[ShaderStage::Fragment])
+        Log::Fatal("Vulkan graphics pipeline requires vertex and fragment shaders");
+    const size_t attachmentCount = desc.renderTargetDesc.colorAttachmentDescs.size() +
+                                   (desc.renderTargetDesc.depthStencilAttachmentDesc ? 1 : 0);
+    if (attachmentCount == 0 || attachmentCount > MaxRenderTargets)
+        Log::Fatal("Vulkan graphics pipeline has an invalid attachment count");
     std::vector<RHIShader *> tmpShaders;
     for (auto shader : desc.shaders)
         tmpShaders.push_back(shader);
@@ -96,16 +102,24 @@ VulkanGraphicsPipeline::VulkanGraphicsPipeline(const RHIGraphicsPipelineDesc &de
     auto vertexShader = static_cast<VulkanVertexShader *>(desc.shaders[ShaderStage::Vertex]);
 
     auto &vertexInput = vertexShader->GetVertexInput();
-    std::vector<vk::VertexInputAttributeDescription> attributes(vertexInput.inputs.size());
-    uint32 stride = 0;
-    for (size_t i = 0; i < attributes.size(); i++)
+    std::vector<vk::VertexInputAttributeDescription> attributes;
+    for (const auto &element : vertexInput.inputs)
     {
-        auto &element = vertexInput.inputs[i];
-        attributes[i].setBinding(0)
-                     .setFormat(ShaderDataTypeToVulkanFormat(element.type))
-                     .setLocation(i)
-                     .setOffset(element.offset);
-        stride += element.size;
+        const uint32 columnCount = element.type == ShaderFundamentalType::Mat3 ? 3u :
+                                   element.type == ShaderFundamentalType::Mat4 ? 4u : 1u;
+        const ShaderFundamentalType columnType = element.type == ShaderFundamentalType::Mat3
+            ? ShaderFundamentalType::Float3
+            : element.type == ShaderFundamentalType::Mat4 ? ShaderFundamentalType::Float4 : element.type;
+        const uint32 columnSize = ShaderDataTypeSize(columnType);
+        for (uint32 column = 0; column < columnCount; ++column)
+        {
+            vk::VertexInputAttributeDescription attribute;
+            attribute.setBinding(0)
+                     .setFormat(ShaderDataTypeToVulkanFormat(columnType))
+                     .setLocation(element.location + column)
+                     .setOffset(element.offset + column * columnSize);
+            attributes.push_back(attribute);
+        }
     }
     vk::VertexInputBindingDescription binding;
     binding.setBinding(0)
@@ -154,9 +168,26 @@ VulkanGraphicsPipeline::VulkanGraphicsPipeline(const RHIGraphicsPipelineDesc &de
     createInfo.setPRasterizationState(&rast);
 
     // 配置多重采样
+    uint32 sampleCount = 1;
+    if (!desc.renderTargetDesc.colorAttachmentDescs.empty())
+        sampleCount = desc.renderTargetDesc.colorAttachmentDescs.front().sampleCount;
+    else if (desc.renderTargetDesc.depthStencilAttachmentDesc.has_value())
+        sampleCount = desc.renderTargetDesc.depthStencilAttachmentDesc->sampleCount;
+
+    for (const auto &attachment : desc.renderTargetDesc.colorAttachmentDescs)
+    {
+        if (attachment.sampleCount != sampleCount)
+            Log::Fatal("All graphics pipeline attachments must use the same sample count");
+    }
+    if (desc.renderTargetDesc.depthStencilAttachmentDesc.has_value() &&
+        desc.renderTargetDesc.depthStencilAttachmentDesc->sampleCount != sampleCount)
+    {
+        Log::Fatal("Depth and color attachments must use the same sample count");
+    }
+
     vk::PipelineMultisampleStateCreateInfo multisample;
     multisample.setSampleShadingEnable(false)
-               .setRasterizationSamples(vk::SampleCountFlagBits::e1);
+               .setRasterizationSamples(SampleCountToVulkanType(sampleCount));
     createInfo.setPMultisampleState(&multisample);
 
     // 融混阶段
@@ -178,10 +209,7 @@ VulkanGraphicsPipeline::VulkanGraphicsPipeline(const RHIGraphicsPipelineDesc &de
                               .setDstAlphaBlendFactor(vk::BlendFactor::eZero)
                               .setAlphaBlendOp(vk::BlendOp::eAdd);
             }
-            else
-            {
-                Log::Error("Unsupported Blend Func!");
-            }
+            else Log::Fatal("Unsupported Vulkan blend function");
         }
     }
     blend.setLogicOpEnable(false)
@@ -191,7 +219,7 @@ VulkanGraphicsPipeline::VulkanGraphicsPipeline(const RHIGraphicsPipelineDesc &de
     // 深度测试
     vk::PipelineDepthStencilStateCreateInfo depthStencil;
     depthStencil.setDepthTestEnable(desc.depthTest)
-                .setDepthWriteEnable(true)
+                .setDepthWriteEnable(desc.depthTest)
                 .setDepthCompareOp(vk::CompareOp::eLess)
                 .setDepthBoundsTestEnable(false); // TODO: 设置
                 // .setMinDepthBounds(0.0f)
@@ -234,10 +262,8 @@ static VulkanShader *RHIShaderToVulkanShader(RHIShader *shader)
         using enum ShaderType;
     case Vertex: return static_cast<VulkanVertexShader *>(static_cast<RHIVertexShader *>(shader));
     case Fragment: return static_cast<VulkanFragmentShader *>(static_cast<RHIFragmentShader *>(shader));
-    // case Geometry: return static_cast<VulkanGeometryShader *>(static_cast<RHIGeometryShader *>(shader));
-    default:
-        Log::Error("Unknown ShaderType!");
-        return nullptr;
+    case Compute: return static_cast<VulkanComputeShader *>(static_cast<RHIComputeShader *>(shader));
+    default: { Log::Error("Unsupported Vulkan shader stage"); return nullptr; }
     }
 }
 
@@ -307,9 +333,26 @@ VulkanPipelineState::VulkanPipelineState(const std::vector<RHIShader *> &shaders
                 break;
             }
 
-            default:
-                Log::Error("Unknown ResourceType!");
+            case StorageBuffer:
+            {
+                vk::DescriptorBufferInfo bufferInfo;
+                writeDescriptorContainers.back().bufferInfos.push_back(bufferInfo);
+                writeInfo.setDescriptorType(vk::DescriptorType::eStorageBuffer)
+                         .setBufferInfo(writeDescriptorContainers.back().bufferInfos.back());
                 break;
+            }
+
+            case StorageImage:
+            {
+                vk::DescriptorImageInfo imageInfo;
+                writeDescriptorContainers.back().imageInfos.push_back(imageInfo);
+                writeInfo.setDescriptorType(vk::DescriptorType::eStorageImage)
+                         .setImageInfo(writeDescriptorContainers.back().imageInfos.back());
+                break;
+            }
+
+            default:
+                Log::Fatal("Unsupported Vulkan shader resource type");
             }
 
             writeInfos[currentWriteIndex++] = writeInfo;
@@ -329,19 +372,23 @@ VulkanPipelineState::VulkanPipelineState(const std::vector<RHIShader *> &shaders
     }
 }
 
-void VulkanPipelineState::UpdateDescriptorSets(const std::vector<vk::DescriptorSet> &descriptorSets)
+void VulkanPipelineState::UpdateDescriptorSets(const std::vector<vk::DescriptorSet> &descriptorSets,
+                                               const std::vector<bool> &needsUpdate)
 {
-    uint32 writeIndex = 0;
+    std::vector<vk::WriteDescriptorSet> pendingWrites;
     for (size_t set = 0; set < shaders.size(); set++)
     {
+        if (!needsUpdate[set]) continue;
         for (size_t binding = 0; binding < shaders[set]->GetResourceTable().resourceTypeInfos.size(); binding++)
         {
-            writeInfos[writeIndex].setDstSet(descriptorSets[set]);
-            writeIndex++;
+            vk::WriteDescriptorSet write = writers[set][binding];
+            write.setDstSet(descriptorSets[set]);
+            pendingWrites.push_back(write);
         }
     }
 
-    device.GetHandle().updateDescriptorSets(writeInfos, nullptr);
+    if (!pendingWrites.empty())
+        device.GetHandle().updateDescriptorSets(pendingWrites, nullptr);
 
     resourceDirty = false;
 }
@@ -350,38 +397,71 @@ void VulkanPipelineState::UpdateDescriptorSets(const std::vector<vk::DescriptorS
 void VulkanPipelineState::BindDescriptorSets(VulkanCommandBuffer &commandBuffer)
 {
     std::vector<vk::DescriptorSet> descriptorSets;
+    std::vector<bool> needsUpdate;
     for (size_t i = 0; i < shaders.size(); i++)
     {
         auto vkShader = RHIShaderToVulkanShader(shaders[i]);
-        vk::DescriptorSet descriptorSet = device.GetDescriptorManager().GetOrCreateDescriptorSet(
+        const auto &resources = shaders[i]->GetResourceTable().resourceTypeInfos;
+        for (size_t binding = 0; binding < resources.size(); ++binding)
+        {
+            using enum ShaderReflection::ResourceTypeCategory;
+            const auto category = resources[binding].type->GetCategory();
+            const bool missing = (category == UniformBlock && !currentBufferInfos[i][binding].has_value()) ||
+                                 (category == SampledImage && !currentImageInfos[i][binding].has_value()) ||
+                                 (category == StorageBuffer && !currentBufferInfos[i][binding].has_value()) ||
+                                 (category == StorageImage && !currentImageInfos[i][binding].has_value());
+            if (missing)
+            {
+                Log::Fatal("{}", std::format(
+                    "Shader resource '{}' at set {}, binding {} was not bound",
+                    resources[binding].name, i, binding));
+            }
+        }
+
+        VulkanDescriptorSetResult result = device.GetDescriptorManager().GetOrCreateDescriptorSet(
             vkShader,
             currentBufferInfos[i],
             currentImageInfos[i]
         );
-        descriptorSets.push_back(descriptorSet);
+        descriptorSets.push_back(result.descriptorSet);
+        needsUpdate.push_back(result.needsUpdate);
     }
 
-    if (resourceDirty)
-    {
-        UpdateDescriptorSets(descriptorSets);
-    }
+    if (resourceDirty || std::ranges::any_of(needsUpdate, std::identity{}))
+        UpdateDescriptorSets(descriptorSets, needsUpdate);
 
-    commandBuffer.GetHandle().bindDescriptorSets(vk::PipelineBindPoint::eGraphics, // TODO: 区分Graphics和Compute
+    commandBuffer.GetHandle().bindDescriptorSets(PipelineTypeToVulkanBindPoint(pipeline.GetPipelineType()),
         pipeline.GetPipelineLayout(), 0, descriptorSets, dynamicOffsets);
 }
 
 void VulkanPipelineState::SetDynamicOffset(uint32 set, uint32 binding, uint32 offset)
 {
-    uint32 index = dynamicOffsetMap[std::make_pair(set, binding)];
-
-    dynamicOffsets[index] = offset;
+    const auto key = std::make_pair(set, binding);
+    const auto dynamicOffset = dynamicOffsetMap.find(key);
+    if (dynamicOffset == dynamicOffsetMap.end())
+        Log::Fatal("Vulkan dynamic offset targets a non-uniform resource");
+    if (set >= currentBufferInfos.size() || binding >= currentBufferInfos[set].size() ||
+        !currentBufferInfos[set][binding])
+        Log::Fatal("A Vulkan uniform buffer must be bound before setting its dynamic offset");
+    const uint32 range = uniformBlockSizes.at(key);
+    const VulkanBuffer *buffer = currentBufferInfos[set][binding].value();
+    if (offset > buffer->GetDesc().size || range > buffer->GetDesc().size - offset)
+        Log::Fatal("Vulkan dynamic uniform offset exceeds its buffer");
+    dynamicOffsets[dynamicOffset->second] = offset;
 }
 
 void VulkanPipelineState::SetUniformBuffer(uint32 set, uint32 binding, VulkanBuffer *uniformBuffer)
 {
+    if (!uniformBuffer)
+        Log::Fatal("Cannot bind a null Vulkan uniform buffer");
+    if (!EnumHasAnyFlags(uniformBuffer->GetDesc().usages, BufferUsageFlags::UniformBuffer))
+        Log::Fatal("Vulkan shader uniform binding requires a uniform buffer");
+
     uint32 range = uniformBlockSizes.at(std::make_pair(set, binding));
 
-    auto oldBufferInfo = const_cast<vk::DescriptorBufferInfo*>(writers[set][binding].pBufferInfo);
+    if (range > uniformBuffer->GetDesc().size)
+        Log::Fatal("Vulkan uniform block exceeds its bound buffer");
+    auto oldBufferInfo = const_cast<vk::DescriptorBufferInfo*>(writers.at(set)[binding].pBufferInfo);
 
     if (oldBufferInfo->buffer != *uniformBuffer->GetBuffer())
     {
@@ -393,14 +473,20 @@ void VulkanPipelineState::SetUniformBuffer(uint32 set, uint32 binding, VulkanBuf
 
         resourceDirty = true;
     }
+    currentBufferInfos[set][binding] = uniformBuffer;
 }
 
-// TODO: 对未设置的 image 使用默认sampler，image view等
-void VulkanPipelineState::SetTexture(uint32 set, uint32 binding, VulkanTexture *texture)
+void VulkanPipelineState::SetTexture(uint32 set, uint32 binding, VulkanTextureBase *texture)
 {
-    auto oldImageInfo = const_cast<vk::DescriptorImageInfo*>(writers[set][binding].pImageInfo);
+    if (!texture)
+        Log::Fatal("Cannot bind a null Vulkan texture");
+    if (!EnumHasAnyFlags(texture->GetDesc().usages, ImageUsageFlags::Sampled))
+        Log::Fatal("Vulkan shader texture binding requires a sampled texture");
 
-    if (oldImageInfo->imageView != *texture->GetImageView())
+    auto oldImageInfo = const_cast<vk::DescriptorImageInfo*>(writers.at(set)[binding].pImageInfo);
+
+    if (oldImageInfo->imageView != *texture->GetImageView() ||
+        oldImageInfo->sampler != *texture->GetSampler())
     {
         oldImageInfo->setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
                      .setImageView(texture->GetImageView())
@@ -410,56 +496,170 @@ void VulkanPipelineState::SetTexture(uint32 set, uint32 binding, VulkanTexture *
 
         resourceDirty = true;
     }
+    currentImageInfos[set][binding] = texture;
+}
+
+void VulkanPipelineState::SetStorageBuffer(uint32 set, uint32 binding, VulkanBuffer *buffer)
+{
+    if (!buffer || !EnumHasAnyFlags(buffer->GetDesc().usages, BufferUsageFlags::StorageBuffer))
+        Log::Fatal("Vulkan storage binding requires a storage buffer");
+    auto *info = const_cast<vk::DescriptorBufferInfo *>(writers.at(set)[binding].pBufferInfo);
+    if (info->buffer != *buffer->GetBuffer())
+    {
+        info->setBuffer(buffer->GetBuffer()).setOffset(0).setRange(buffer->GetSize());
+        resourceDirty = true;
+    }
+    currentBufferInfos[set][binding] = buffer;
+}
+
+void VulkanPipelineState::SetStorageTexture(uint32 set, uint32 binding, VulkanTextureBase *texture)
+{
+    if (!texture || !EnumHasAnyFlags(texture->GetDesc().usages, ImageUsageFlags::Storage))
+        Log::Fatal("Vulkan storage-image binding requires a storage texture");
+    auto *info = const_cast<vk::DescriptorImageInfo *>(writers.at(set)[binding].pImageInfo);
+    if (info->imageView != *texture->GetImageView() || info->imageLayout != vk::ImageLayout::eGeneral)
+    {
+        info->setImageLayout(vk::ImageLayout::eGeneral)
+            .setImageView(texture->GetImageView())
+            .setSampler(nullptr);
+        resourceDirty = true;
+    }
+    currentImageInfos[set][binding] = texture;
 }
 
 void VulkanPipelineState::ClearResources()
 {
-for (auto &bufferInfos : currentBufferInfos)                                                                                                                                                                                                                 
-      {                                                                                                                                                                                                                                                            
-          for (auto &bufferInfo : bufferInfos)                                                                                                                                                                                                                     
-          {                                                                                                                                                                                                                                                        
-              bufferInfo = std::nullopt;                                                                                                                                                                                                                           
-          }                                                                                                                                                                                                                                                        
-      }                                                                                                                                                                                                                                                            
-                  
-      for (auto &imageInfos : currentImageInfos)                                                                                                                                                                                                                   
-      {
-          for (auto &imageInfo : imageInfos)                                                                                                                                                                                                                       
-          {                                                                                                                                                                                                                                                        
-              imageInfo = std::nullopt;                                                                                                                                                                                                                            
-          }                                                                                                                                                                                                                                                        
-      }     
+    for (auto &bufferInfos : currentBufferInfos)
+        std::ranges::fill(bufferInfos, std::nullopt);
+    for (auto &imageInfos : currentImageInfos)
+        std::ranges::fill(imageInfos, std::nullopt);
+    std::ranges::fill(dynamicOffsets, 0u);
+    resourceDirty = true;
+}
+
+static uint32 ResolveBinding(const RHIGraphicsPipelineDesc &desc, ShaderStage::Stage stage,
+                             const std::string &name, ShaderReflection::ResourceTypeCategory category)
+{
+    if (stage >= desc.shaders.size() || !desc.shaders[stage])
+        Log::Fatal("Vulkan shader stage is unavailable");
+    const auto &resources = desc.shaders[stage]->GetResourceTable();
+    const auto found = resources.resourceNameToBinding.find(name);
+    if (found == resources.resourceNameToBinding.end())
+        Log::Fatal("{}", "Unknown Vulkan shader resource: " + name);
+    const uint32 binding = found->second;
+    if (binding >= resources.resourceTypeInfos.size() || !resources.resourceTypeInfos[binding].type ||
+        resources.resourceTypeInfos[binding].type->GetCategory() != category)
+        Log::Fatal("{}", "Vulkan shader resource has an incompatible type: " + name);
+    return binding;
 }
 
 void VulkanGraphicsPipeline::SetDynamicOffsetIndex(ShaderStage::Stage stage, const std::string &name, uint32 index) 
 {
-    auto &SRT = desc.shaders[stage]->GetResourceTable();
-    uint32 set = stage;
-    uint32 binding = SRT.resourceNameToBinding[name];
+    const uint32 set = stage;
+    const uint32 binding = ResolveBinding(
+        desc, stage, name, ShaderReflection::ResourceTypeCategory::UniformBlock);
+    const auto &SRT = desc.shaders[stage]->GetResourceTable();
     
     auto uniformBlock = SRT.resourceTypeInfos[binding].type->As<ShaderReflection::UniformBlock>();
     uint32 stride = AlignUp(uniformBlock->GetSize(), device.GetMinUniformBufferOffsetAlignment());
-    uint32 offset = stride * index;
+    const uint64 offset64 = static_cast<uint64>(stride) * index;
+    if (offset64 > std::numeric_limits<uint32>::max())
+        Log::Fatal("Vulkan dynamic uniform offset exceeds the API limit");
 
-    pipelineState->SetDynamicOffset(set, binding, offset);
+    pipelineState->SetDynamicOffset(set, binding, static_cast<uint32>(offset64));
 }
 
 void VulkanGraphicsPipeline::SetUniformBuffer(ShaderStage::Stage stage, const std::string &name, RHIBuffer *buffer) 
 {
-    auto &SRT = desc.shaders[stage]->GetResourceTable();
-    uint32 set = stage;
-    uint32 binding = SRT.resourceNameToBinding[name];
+    GlobalRHICmdList->RetainForSubmission(buffer);
+    const uint32 set = stage;
+    const uint32 binding = ResolveBinding(
+        desc, stage, name, ShaderReflection::ResourceTypeCategory::UniformBlock);
 
     pipelineState->SetUniformBuffer(set, binding, static_cast<VulkanBuffer *>(buffer));
 }
 
 void VulkanGraphicsPipeline::SetTexture(ShaderStage::Stage stage, const std::string &name, RHITexture *texture) 
 {
-    auto &SRT = desc.shaders[stage]->GetResourceTable();
-    uint32 set = stage;
-    uint32 binding = SRT.resourceNameToBinding[name];
+    GlobalRHICmdList->RetainForSubmission(texture);
+    const uint32 set = stage;
+    const uint32 binding = ResolveBinding(
+        desc, stage, name, ShaderReflection::ResourceTypeCategory::SampledImage);
+    ValidateSampledTextureBinding(desc.shaders[stage]->GetResourceTable().resourceTypeInfos.at(binding).type, texture);
 
-    pipelineState->SetTexture(set, binding, static_cast<VulkanTexture *>(texture));
+    pipelineState->SetTexture(set, binding, static_cast<VulkanTextureBase *>(texture));
+}
+
+namespace
+{
+uint32 ResolveComputeBinding(const RHIComputePipelineDesc &desc, const std::string &name,
+                             ShaderReflection::ResourceTypeCategory category)
+{
+    if (!desc.shader) Log::Fatal("Vulkan compute pipeline has no shader");
+    const auto &resources = desc.shader->GetResourceTable();
+    const auto found = resources.resourceNameToBinding.find(name);
+    if (found == resources.resourceNameToBinding.end())
+        Log::Fatal("{}", "Unknown Vulkan compute resource: " + name);
+    const uint32 binding = found->second;
+    if (resources.resourceTypeInfos.at(binding).type->GetCategory() != category)
+        Log::Fatal("{}", "Vulkan compute resource has an incompatible type: " + name);
+    return binding;
+}
+}
+
+VulkanComputePipeline::VulkanComputePipeline(const RHIComputePipelineDesc &desc, VulkanDevice &device)
+    : RHIComputePipeline(desc), VulkanPipeline(PipelineType::Compute)
+{
+    if (!desc.shader) Log::Fatal("Vulkan compute pipeline requires a compute shader");
+    auto *shader = static_cast<VulkanComputeShader *>(desc.shader);
+    pipelineState = CreateScope<VulkanPipelineState>(std::vector<RHIShader *>{shader}, *this, device);
+
+    auto &layout = device.GetDescriptorManager().GetOrCreateDescriptorSetLayout(shader);
+    vk::PipelineLayoutCreateInfo layoutInfo;
+    layoutInfo.setSetLayouts(*layout);
+    pipelineLayout = device.GetHandle().createPipelineLayout(layoutInfo);
+
+    vk::PipelineShaderStageCreateInfo stage;
+    stage.setStage(vk::ShaderStageFlagBits::eCompute)
+         .setModule(shader->GetShaderModule())
+         .setPName("main");
+    vk::ComputePipelineCreateInfo createInfo;
+    createInfo.setStage(stage).setLayout(pipelineLayout);
+    pipeline = device.GetHandle().createComputePipeline(nullptr, createInfo);
+}
+
+void VulkanComputePipeline::SetUniformBuffer(const std::string &name, RHIBuffer *buffer)
+{
+    GlobalRHICmdList->RetainForSubmission(buffer);
+    VulkanPipeline::SetUniformBuffer(
+        0, ResolveComputeBinding(desc, name, ShaderReflection::ResourceTypeCategory::UniformBlock),
+        static_cast<VulkanBuffer *>(buffer));
+}
+
+void VulkanComputePipeline::SetStorageBuffer(const std::string &name, RHIBuffer *buffer)
+{
+    GlobalRHICmdList->RetainForSubmission(buffer);
+    VulkanPipeline::SetStorageBuffer(
+        0, ResolveComputeBinding(desc, name, ShaderReflection::ResourceTypeCategory::StorageBuffer),
+        static_cast<VulkanBuffer *>(buffer));
+}
+
+void VulkanComputePipeline::SetTexture(const std::string &name, RHITexture *texture)
+{
+    GlobalRHICmdList->RetainForSubmission(texture);
+    const auto binding = ResolveComputeBinding(desc, name, ShaderReflection::ResourceTypeCategory::SampledImage);
+    ValidateSampledTextureBinding(desc.shader->GetResourceTable().resourceTypeInfos.at(binding).type, texture);
+    VulkanPipeline::SetTexture(
+        0, binding,
+        static_cast<VulkanTextureBase *>(texture));
+}
+
+void VulkanComputePipeline::SetStorageTexture(const std::string &name, RHITexture *texture)
+{
+    GlobalRHICmdList->RetainForSubmission(texture);
+    VulkanPipeline::SetStorageTexture(
+        0, ResolveComputeBinding(desc, name, ShaderReflection::ResourceTypeCategory::StorageImage),
+        static_cast<VulkanTextureBase *>(texture));
 }
 
 }

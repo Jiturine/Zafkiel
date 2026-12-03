@@ -4,6 +4,7 @@
 #include "Function/RHI/RHIResources.h"
 #include "Function/UI/CompoundWidget.h"
 #include "Function/UI/WidgetGeometryList.h"
+#include "Function/UI/PopupLayer.h"
 
 namespace Zafkiel
 {
@@ -14,6 +15,9 @@ class Window : public CompoundWidget
     void Construct(PlatformWindow *nativeWindow)
     {
         this->nativeWindow = nativeWindow;
+        width = nativeWindow->GetWidth();
+        height = nativeWindow->GetHeight();
+        clipping = WidgetClipping::ClipToBounds;
     }
 
     virtual uint32 GenerateDrawElements(WidgetGeometry allocatedGeometry, DrawElementList &drawElementList, WidgetGeometryList &widgetGeometryList, uint32 layerId) override;
@@ -38,18 +42,30 @@ class Window : public CompoundWidget
 
     PlatformWindow *GetNativeWindow() { return nativeWindow; }
 
+    Ref<PopupLayer> GetPopupLayer() const { return popupLayer; }
+
+    Ref<Widget> GetContentWidget() const { return content.IsValid() ? content.widget : nullptr; }
+
+    void RegisterPaintedWidget(Widget *widget) { paintedWidgets.insert(widget); }
+
+    bool WasWidgetPainted(const Ref<Widget> &widget) const { return paintedWidgets.contains(widget.get()); }
+
   private:
     std::vector<Ref<Window>> children;
 
     WidgetGeometryList widgetGeometryList;
 
-    PlatformWindow *nativeWindow;
+    std::unordered_set<Widget *> paintedWidgets;
 
-    RHIViewport *viewport;
+    Ref<PopupLayer> popupLayer = CreateWidget<PopupLayer>();
 
-    uint32 width, height;
+    PlatformWindow *nativeWindow = nullptr;
 
-    vec2 position;
+    RHIViewport *viewport = nullptr;
+
+    uint32 width = 0, height = 0;
+
+    vec2 position = vec2(0.0f);
 };
 
 }
